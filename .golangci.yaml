@@ -1,0 +1,75 @@
+version: "2"
+
+linters:
+  default: all
+
+  exclusions:
+    rules:
+      # The Vercel test apps must build against this working tree, not a published version
+      - path: (blob|functions)/testing/vercel/go\.mod
+        linters:
+          - gomoddirectives
+
+  enable: []
+
+  disable:
+    - cyclop
+    - depguard
+    - dupl
+    - exhaustive
+    - exhaustruct
+    - exhaustruct_v5
+    - err113
+    - funcorder
+    - funlen
+    - gochecknoglobals
+    - gochecknoinits
+    - gocognit
+    - goconst
+    - gocyclo
+    - godot
+    - gomodguard
+    - ireturn
+    - lll
+    - maintidx
+    - mnd
+    - nestif
+    - nlreturn
+    - nolintlint
+    - nonamedreturns
+    - paralleltest
+    - tagalign
+    - testpackage
+    - varnamelen
+    - wsl
+    - wsl_v5
+
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    revive:
+      enable-default-rules: true
+      enable-all-rules: false
+      rules:
+        - name: bare-return
+          severity: error
+          disabled: false
+        - name: context-as-argument
+          severity: error
+          disabled: false
+          arguments:
+             - allow-types-before: "*testing.T"
+
+formatters:
+  enable: []
+
+run:
+  timeout: 5m
+  relative-path-mode: cfg
+  issues-exit-code: 1
+  tests: true
+  build-tags:
+    - token_test
+    - oidc_test

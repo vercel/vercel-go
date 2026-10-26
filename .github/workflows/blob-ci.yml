@@ -1,0 +1,111 @@
+name: CI - blob
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+  # The Vercel deployment URL for a commit is read from its GitHub deployment statuses
+  deployments: read
+  # Vercel Deployment Protection admits this workflow run as a trusted source by its OIDC token
+  id-token: write
+
+jobs:
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Secrets are unavailable to pull requests from forks, so the tests that need a real store are skipped there
+      HAS_BLOB_TOKENS: ${{ secrets.BLOB_PUBLIC_READ_WRITE_TOKEN != '' && secrets.BLOB_PRIVATE_READ_WRITE_TOKEN != '' }}
+      # Set the VERCEL_OIDC_APP_ENABLED repository variable to "true" once testing/vercel is deployed
+      OIDC_APP_ENABLED: ${{ vars.VERCEL_OIDC_APP_ENABLED }}
+      # A folder of its own for this run, and a new one for every re-run of it, so that parallel
+      # runs never share objects and the cleanup step can empty exactly what this run created
+      BLOB_TEST_PREFIX: vercelblob-go-integration/ci-${{ github.run_id }}-${{ github.run_attempt }}/
+    defaults:
+      run:
+        working-directory: ./blob
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: blob/go.mod
+          cache-dependency-path: blob/go.sum
+
+      - name: Read golangci-lint version
+        working-directory: './'
+        run: |
+          echo "GOLANGCI_LINT_VERSION=$(cat .golangci-lint-version)" >> $GITHUB_ENV
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          working-directory: blob
+
+      - name: Run golangci-lint on the Vercel test app
+        uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          working-directory: blob/testing/vercel
+
+      - name: Run tests
+        run: |
+          go test -race ./...
+
+      - name: Run tests against Vercel Blob
+        if: env.HAS_BLOB_TOKENS == 'true'
+        env:
+          BLOB_PUBLIC_READ_WRITE_TOKEN: ${{ secrets.BLOB_PUBLIC_READ_WRITE_TOKEN }}
+          BLOB_PRIVATE_READ_WRITE_TOKEN: ${{ secrets.BLOB_PRIVATE_READ_WRITE_TOKEN }}
+        run: |
+          go test -race -tags token_test -timeout 15m ./...
+
+      - name: Mint a GitHub OIDC token for the test app
+        id: github-oidc
+        if: env.OIDC_APP_ENABLED == 'true'
+        env:
+          # The default audience is what the Vercel trusted source form configures on its own
+          OIDC_AUDIENCE: https://github.com/${{ github.repository_owner }}
+        run: ../.github/scripts/mint-github-oidc-token.sh
+
+      - name: Wait for the Vercel deployment of this commit
+        id: vercel
+        if: env.OIDC_APP_ENABLED == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # A pull request builds its head commit, while github.sha is the merge commit
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          APP_URL_OVERRIDE: ${{ vars.VERCEL_OIDC_APP_URL }}
+          # Deployment Protection guards the app, so even its health endpoint needs the token
+          TRUSTED_OIDC_TOKEN: ${{ steps.github-oidc.outputs.token }}
+          DEPLOYMENT_TIMEOUT: "600"
+        run: ../.github/scripts/wait-for-vercel-deployment.sh
+
+      - name: Run tests against Vercel OIDC
+        if: env.OIDC_APP_ENABLED == 'true'
+        env:
+          VERCEL_APP_URL: ${{ steps.vercel.outputs.url }}
+          EXPECTED_COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GITHUB_OIDC_TOKEN: ${{ steps.github-oidc.outputs.token }}
+        run: |
+          go test -race -tags oidc_test -run TestOIDC -timeout 10m ./...
+
+      # Each test removes what it created, but a failed, timed out or cancelled run leaves objects
+      # behind, so empty this run's folder whatever happened above
+      - name: Clean up this run's Vercel Blob objects
+        if: always() && env.HAS_BLOB_TOKENS == 'true'
+        # Leaking objects is worth reporting, but it must not fail a run whose tests passed
+        continue-on-error: true
+        env:
+          BLOB_PUBLIC_READ_WRITE_TOKEN: ${{ secrets.BLOB_PUBLIC_READ_WRITE_TOKEN }}
+          BLOB_PRIVATE_READ_WRITE_TOKEN: ${{ secrets.BLOB_PRIVATE_READ_WRITE_TOKEN }}
+        run: ../.github/scripts/cleanup-blob-test-objects.sh

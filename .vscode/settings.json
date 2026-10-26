@@ -1,0 +1,4 @@
+{
+    // Needed by blob
+    "go.buildTags": "token_test oidc_test"
+}
