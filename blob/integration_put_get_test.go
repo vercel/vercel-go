@@ -341,21 +341,27 @@ func TestIntegrationPathnamesWithReservedCharacters(t *testing.T) {
 		t.Run(store.name, func(t *testing.T) {
 			client := newStoreClient(t, store)
 			ctx := testContext(t)
-			data := []byte("reserved characters")
-			pathname := testPathname(t, "folder name/héllo wörld (1).txt")
+			options := &GetOptions{SkipCache: store.access == AccessPrivate}
 
-			result, err := client.Put(ctx, pathname, data, nil)
-			require.NoError(t, err)
-			deleteOnCleanup(t, ctx, client, result.URL)
-			require.Equal(t, pathname, result.Pathname)
+			for _, name := range []string{"folder name/héllo wörld (1).txt", "a%20b.txt", `back\slash.txt`, "q?x=1#frag.txt", "plus+sign.txt"} {
+				data := []byte(name)
+				pathname := testPathname(t, name)
+				result, err := client.Put(ctx, pathname, data, nil)
+				require.NoError(t, err, name)
+				deleteOnCleanup(t, ctx, client, result.URL)
+				require.Equal(t, pathname, result.Pathname)
 
-			// Both addressing modes must escape the pathname identically
-			requireObjectContent(t, ctx, client, store, result.URL, data)
-			requireObjectContent(t, ctx, client, store, pathname, data)
+				// A download by pathname has to build the URL the service returned, or it addresses another blob
+				byPathname, err := client.Get(ctx, pathname, options)
+				require.NoError(t, err, name)
+				require.Equal(t, result.URL, byPathname.URL, name)
+				require.Equal(t, data, byPathname.Data, name)
+				requireObjectContent(t, ctx, client, store, result.URL, data)
 
-			head, err := client.Head(ctx, result.URL, nil)
-			require.NoError(t, err)
-			require.Equal(t, pathname, head.Pathname)
+				head, err := client.Head(ctx, result.URL, nil)
+				require.NoError(t, err, name)
+				require.Equal(t, pathname, head.Pathname, name)
+			}
 		})
 	}
 }

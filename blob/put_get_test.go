@@ -773,6 +773,36 @@ func TestGetStreamSupportsFullURLsHeadersAndMetadataFallbacks(t *testing.T) {
 	transport.assertDone()
 }
 
+func TestGetByPathnameEscapesEachSegment(t *testing.T) {
+	tests := []struct {
+		pathname    string
+		escapedPath string
+	}{
+		{pathname: "dir/q?x=1#y.txt", escapedPath: "dir/q%3Fx%3D1%23y.txt"},
+		{pathname: "a%20b.txt", escapedPath: "a%2520b.txt"},
+		{pathname: `back\slash.txt`, escapedPath: "back%5Cslash.txt"},
+		{pathname: "plus+sign & ampersand=.txt", escapedPath: "plus%2Bsign%20%26%20ampersand%3D.txt"},
+		{pathname: "folder name/héllo wörld (1).txt", escapedPath: "folder%20name/h%C3%A9llo%20w%C3%B6rld%20(1).txt"},
+		{pathname: "unreserved-_.!~*'().txt", escapedPath: "unreserved-_.!~*'().txt"},
+		{pathname: "folder/", escapedPath: "folder/"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.pathname, func(t *testing.T) {
+			client, transport := newMockClient(t, func(req *http.Request) *http.Response {
+				require.Equal(t, "/"+test.escapedPath, req.URL.EscapedPath())
+				return mockResponse(http.StatusOK, "content", nil)
+			})
+
+			downloaded, err := client.Get(t.Context(), test.pathname, nil)
+			require.NoError(t, err)
+			require.Equal(t, "https://storeid.public.blob.vercel-storage.com/"+test.escapedPath, downloaded.URL)
+			require.Equal(t, test.pathname, downloaded.Pathname)
+			transport.assertDone()
+		})
+	}
+}
+
 func TestDownloadSizeComesFromContentLength(t *testing.T) {
 	tests := []struct {
 		name          string

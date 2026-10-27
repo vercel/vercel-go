@@ -162,7 +162,46 @@ func (c *Client) objectURL(urlOrPathname string, token string) (string, string, 
 	}
 
 	host := storeID + "." + string(c.access) + ".blob.vercel-storage.com"
-	return "https://" + host + "/" + urlOrPathname, urlOrPathname, nil
+	return "https://" + host + "/" + escapePathname(urlOrPathname), urlOrPathname, nil
+}
+
+// escapePathname escapes each segment as encodeURIComponent does, which is how the service builds the URLs it returns
+func escapePathname(pathname string) string {
+	segments := strings.Split(pathname, "/")
+	for i, segment := range segments {
+		segments[i] = escapeURIComponent(segment)
+	}
+
+	return strings.Join(segments, "/")
+}
+
+// escapeURIComponent percent-encodes every byte except ASCII letters, digits and -_.!~*'(), as JavaScript's encodeURIComponent does
+func escapeURIComponent(value string) string {
+	const hexDigits = "0123456789ABCDEF"
+
+	var escaped strings.Builder
+	escaped.Grow(len(value))
+	for i := range len(value) {
+		character := value[i]
+		if isURIComponentUnreserved(character) {
+			escaped.WriteByte(character)
+			continue
+		}
+		escaped.WriteByte('%')
+		escaped.WriteByte(hexDigits[character>>4])
+		escaped.WriteByte(hexDigits[character&0x0F])
+	}
+
+	return escaped.String()
+}
+
+func isURIComponentUnreserved(character byte) bool {
+	switch {
+	case 'a' <= character && character <= 'z', 'A' <= character && character <= 'Z', '0' <= character && character <= '9':
+		return true
+	default:
+		return strings.IndexByte("-_.!~*'()", character) >= 0
+	}
 }
 
 // downloadMetadata derives metadata from the object response headers, leaving the body for GetStream to attach
