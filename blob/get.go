@@ -41,6 +41,7 @@ func (c *Client) Get(ctx context.Context, urlOrPathname string, options *GetOpti
 //
 // The caller closes the body, except when the error is ErrNotModified, which reports metadata without one
 // Any other error returns the zero value
+// The token is sent only for a private blob, so a private blob URL must use https
 func (c *Client) GetStream(ctx context.Context, urlOrPathname string, options *GetOptions) (GetStreamResult, error) {
 	// Resolve the token first because pathname addressing may need its embedded store ID
 	if urlOrPathname == "" {
@@ -52,7 +53,7 @@ func (c *Client) GetStream(ctx context.Context, urlOrPathname string, options *G
 		return GetStreamResult{}, err
 	}
 
-	objectURL, pathname, err := c.objectURL(urlOrPathname, token)
+	objectURL, pathname, access, err := c.objectURL(urlOrPathname, token)
 	if err != nil {
 		return GetStreamResult{}, err
 	}
@@ -71,7 +72,9 @@ func (c *Client) GetStream(ctx context.Context, urlOrPathname string, options *G
 	if err != nil {
 		return GetStreamResult{}, fmt.Errorf("create get request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if access == AccessPrivate {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("User-Agent", userAgent)
 	if config.IfNoneMatch != "" {
 		req.Header.Set("If-None-Match", config.IfNoneMatch)
@@ -136,33 +139,60 @@ func withoutCache(objectURL string) (string, error) {
 	return parsed.String(), nil
 }
 
+// blobHostSuffix ends every object host, as in <store>.<access>.blob.vercel-storage.com
+const blobHostSuffix = ".blob.vercel-storage.com"
+
 // objectURL accepts only Vercel Blob URLs or constructs one from the configured store
-func (c *Client) objectURL(urlOrPathname string, token string) (string, string, error) {
+//
+// It also returns the blob's access, which decides whether the download carries the token
+func (c *Client) objectURL(urlOrPathname string, token string) (string, string, Access, error) {
 	// Full URLs retain their access domain and must point at Vercel Blob
 	if strings.HasPrefix(urlOrPathname, "http://") || strings.HasPrefix(urlOrPathname, "https://") {
 		parsed, err := url.Parse(urlOrPathname)
 		if err != nil {
-			return "", "", newValidationError("urlOrPathname", fmt.Sprintf("parse blob URL: %v", err))
+			return "", "", "", newValidationError("urlOrPathname", fmt.Sprintf("parse blob URL: %v", err))
 		}
-		if !strings.HasSuffix(parsed.Hostname(), ".blob.vercel-storage.com") {
-			return "", "", newValidationError("urlOrPathname", "URL does not point to a Vercel Blob store")
+		hostname := strings.ToLower(parsed.Hostname())
+		if !strings.HasSuffix(hostname, blobHostSuffix) {
+			return "", "", "", newValidationError("urlOrPathname", "URL does not point to a Vercel Blob store")
 		}
 
-		return parsed.String(), strings.TrimPrefix(parsed.EscapedPath(), "/"), nil
+		access := hostAccess(hostname, c.access)
+		if access == AccessPrivate && parsed.Scheme != "https" {
+			return "", "", "", newValidationError("urlOrPathname", "a private blob URL must use https, so that the token is never sent unencrypted")
+		}
+
+		return parsed.String(), strings.TrimPrefix(parsed.EscapedPath(), "/"), access, nil
 	}
 
 	// Pathname addressing derives the store from a read-write token when it was not configured explicitly
 	err := validatePathname(urlOrPathname)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	storeID := c.requestStoreID(token)
 	if storeID == "" {
-		return "", "", newValidationError("urlOrPathname", "a store ID is required when downloading by pathname, and the client's token names none")
+		return "", "", "", newValidationError("urlOrPathname", "a store ID is required when downloading by pathname, and the client's token names none")
 	}
 
-	host := storeID + "." + string(c.access) + ".blob.vercel-storage.com"
-	return "https://" + host + "/" + escapePathname(urlOrPathname), urlOrPathname, nil
+	host := storeID + "." + string(c.access) + blobHostSuffix
+	return "https://" + host + "/" + escapePathname(urlOrPathname), urlOrPathname, c.access, nil
+}
+
+// hostAccess reads the access a lowercase blob host names, and falls back to the client's for a host that names none
+func hostAccess(hostname string, fallback Access) Access {
+	storeAndAccess := strings.TrimSuffix(hostname, blobHostSuffix)
+	_, access, found := strings.Cut(storeAndAccess, ".")
+	if !found {
+		return fallback
+	}
+
+	switch Access(access) {
+	case AccessPublic, AccessPrivate:
+		return Access(access)
+	default:
+		return fallback
+	}
 }
 
 // escapePathname escapes each segment as encodeURIComponent does, which is how the service builds the URLs it returns
