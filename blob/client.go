@@ -556,7 +556,6 @@ func (c *Client) send(req *http.Request, output any, detail errorDetail) (bool, 
 func retryableRejection(err error) bool {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
-		// The error body could not be read
 		return true
 	}
 

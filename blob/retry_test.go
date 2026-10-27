@@ -69,6 +69,60 @@ func TestControlPlaneRequestsDoNotRetryOtherFailures(t *testing.T) {
 	}
 }
 
+func TestUnreadableErrorBodiesPreserveRetryPolicy(t *testing.T) {
+	t.Setenv(retriesEnvironment, "2")
+	tests := []struct {
+		statusCode int
+		attempts   int
+		target     error
+	}{
+		{statusCode: http.StatusUnauthorized, attempts: 1, target: ErrAccess},
+		{statusCode: http.StatusForbidden, attempts: 1, target: ErrAccess},
+		{statusCode: http.StatusNotFound, attempts: 1, target: ErrNotFound},
+		{statusCode: http.StatusPreconditionFailed, attempts: 1, target: ErrPreconditionFailed},
+		{statusCode: http.StatusTooManyRequests, attempts: 1, target: ErrRateLimited},
+		{statusCode: http.StatusServiceUnavailable, attempts: 3, target: ErrServiceUnavailable},
+		{statusCode: http.StatusBadGateway, attempts: 3, target: ErrUnknown},
+	}
+
+	for _, test := range tests {
+		t.Run(http.StatusText(test.statusCode), func(t *testing.T) {
+			for _, data := range []string{"", `{"error":`} {
+				t.Run(strconv.Quote(data), func(t *testing.T) {
+					var bodies []*trackingReadCloser
+					handlers := make([]func(*http.Request) *http.Response, test.attempts)
+					for i := range handlers {
+						handlers[i] = func(_ *http.Request) *http.Response {
+							body := &trackingReadCloser{reader: &partialErrorReader{data: []byte(data), err: io.ErrUnexpectedEOF}}
+							bodies = append(bodies, body)
+							res := responseWithBody(test.statusCode, body)
+							res.Header.Set("Retry-After", "60")
+							return res
+						}
+					}
+					client, transport := newMockClient(t, handlers...)
+
+					_, err := client.Head(t.Context(), "a.txt", nil)
+					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+					require.ErrorIs(t, err, test.target)
+					var apiErr *APIError
+					require.ErrorAs(t, err, &apiErr)
+					require.Equal(t, test.statusCode, apiErr.StatusCode)
+					require.Equal(t, time.Minute, apiErr.RetryAfter)
+					if test.statusCode == http.StatusTooManyRequests {
+						var rateLimitedErr *RateLimitedError
+						require.ErrorAs(t, err, &rateLimitedErr)
+					}
+					transport.assertDone()
+					for _, body := range bodies {
+						require.Equal(t, 1, body.closeCalls)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestRetriesStopAtTheConfiguredCount(t *testing.T) {
 	unavailable := func(_ *http.Request) *http.Response {
 		return mockResponse(http.StatusServiceUnavailable, serviceUnavailableBody, nil)

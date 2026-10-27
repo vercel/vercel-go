@@ -214,10 +214,7 @@ type errorDetail struct {
 // responseError preserves the service code and message without allowing an unbounded response body
 func responseError(res *http.Response, detail errorDetail) error {
 	// Read enough of the envelope to classify the failure
-	body, err := io.ReadAll(io.LimitReader(res.Body, maximumErrorBodySize))
-	if err != nil {
-		return fmt.Errorf("read error response: %w", err)
-	}
+	body, readErr := io.ReadAll(io.LimitReader(res.Body, maximumErrorBodySize))
 
 	var envelope struct {
 		Error struct {
@@ -225,9 +222,11 @@ func responseError(res *http.Response, detail errorDetail) error {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	err = json.Unmarshal(body, &envelope)
-	if err != nil {
-		envelope.Error.Message = strings.TrimSpace(string(body))
+	if readErr == nil {
+		err := json.Unmarshal(body, &envelope)
+		if err != nil {
+			envelope.Error.Message = strings.TrimSpace(string(body))
+		}
 	}
 	if envelope.Error.Code == "" {
 		envelope.Error.Code = codeFromStatus(res.StatusCode)
@@ -247,7 +246,11 @@ func responseError(res *http.Response, detail errorDetail) error {
 		RetryAfter: retryAfter,
 	}
 
-	return typedError(base, detail)
+	rejection := typedError(base, detail)
+	if readErr != nil {
+		return fmt.Errorf("%w: read error response: %w", rejection, readErr)
+	}
+	return rejection
 }
 
 // typedError promotes a rejection to the most specific type that carries something beyond the base
