@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mathrand "math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -33,6 +34,12 @@ const (
 	modulePath               = "github.com/vercel/vercel-go/blob"
 	// readWriteTokenPrefix opens every Vercel Blob read-write token, with format vercel_blob_rw_<store>_<secret>
 	readWriteTokenPrefix = "vercel_blob_rw_" // #nosec G101 -- a token prefix, not a credential
+
+	retriesEnvironment = "VERCEL_BLOB_RETRIES"
+	defaultRetries     = 10
+	// The backoff matches vercel-py and vercel-rs, because the uncapped one in @vercel/blob can wait for minutes
+	defaultRetryBaseDelay = 100 * time.Millisecond
+	retryMaxDelay         = 2 * time.Second
 )
 
 // userAgent identifies this SDK on every request it sends to Vercel Blob
@@ -88,6 +95,10 @@ func moduleVersion(info *debug.BuildInfo) string {
 }
 
 // Client calls the Vercel Blob server API
+//
+// It retries a request that fails for a transient reason up to VERCEL_BLOB_RETRIES times, 10 by default, waiting 100ms and doubling the wait up to 2 seconds
+//
+// Downloads, PutStream without Multipart, and UploadPartStream are not retried
 type Client struct {
 	apiURL  string
 	storeID string
@@ -99,6 +110,9 @@ type Client struct {
 	// credential names the constructor parameter or environment variable the credential came from, so an error about the credential points at what to change
 	credential string
 	httpClient *http.Client
+
+	retries        int
+	retryBaseDelay time.Duration
 }
 
 // NewFromEnv creates a client that authenticates with the environment
@@ -268,10 +282,30 @@ func newClient(options *ClientOptions) (*Client, error) {
 	}
 
 	return &Client{
-		apiURL:     apiURL,
-		access:     access,
-		httpClient: httpClient,
+		apiURL:         apiURL,
+		access:         access,
+		httpClient:     httpClient,
+		retries:        retriesFromEnvironment(),
+		retryBaseDelay: defaultRetryBaseDelay,
 	}, nil
+}
+
+func retriesFromEnvironment() int {
+	retries, err := strconv.Atoi(strings.TrimSpace(os.Getenv(retriesEnvironment)))
+	if err != nil || retries < 0 {
+		return defaultRetries
+	}
+
+	return retries
+}
+
+// retryBackoff doubles the wait for each retry up to retryMaxDelay, and adds up to as much again at random
+func (c *Client) retryBackoff(retry int) time.Duration {
+	// Limiting the shift keeps a large VERCEL_BLOB_RETRIES from overflowing
+	delay := min(c.retryBaseDelay<<min(retry-1, 5), retryMaxDelay)
+
+	// #nosec G404 -- the jitter only spreads retries out, so it needs no unpredictability
+	return delay + mathrand.N(delay+1)
 }
 
 // validateAPIURL normalizes the control-plane endpoint and rejects one no request could be built from
@@ -461,18 +495,38 @@ func (c *Client) newAPIRequest(ctx context.Context, method string, path string, 
 	return req, nil
 }
 
-// do sends a request and classifies Vercel error envelopes before decoding a successful response
+// do sends a request, retrying transient failures, and decodes a successful response into output
 //
 // detail names what the operation addressed, which the typed errors report back to the caller
 func (c *Client) do(req *http.Request, output any, detail errorDetail) error {
+	resendable := req.Body == nil || req.GetBody != nil
+	for retry := 1; ; retry++ {
+		retryable, err := c.send(req, output, detail)
+		if err == nil || !retryable || !resendable || retry > c.retries {
+			return err
+		}
+
+		err = waitToRetry(req.Context(), c.retryBackoff(retry))
+		if err != nil {
+			return err
+		}
+		req, err = retryRequest(req, retry)
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// send makes one attempt, and reports whether a failure is worth retrying
+func (c *Client) send(req *http.Request, output any, detail errorDetail) (bool, error) {
 	// Keep the transport injectable so callers and tests can own all network behavior
 	res, err := c.httpClient.Do(req)
 	if err != nil {
 		ctxErr := req.Context().Err()
 		if ctxErr != nil {
-			return fmt.Errorf("%w: %w", ErrRequestAborted, ctxErr)
+			return false, fmt.Errorf("%w: %w", ErrRequestAborted, ctxErr)
 		}
-		return fmt.Errorf("request failed: %w", err)
+		return true, fmt.Errorf("request failed: %w", err)
 	}
 	//nolint:errcheck // The response has already been consumed before this returns
 	defer res.Body.Close()
@@ -480,20 +534,65 @@ func (c *Client) do(req *http.Request, output any, detail errorDetail) error {
 	// Decode rejected responses into stable error categories
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
 		detail.storeID = c.storeID
-		return responseError(res, detail)
+		err = responseError(res, detail)
+		return retryableRejection(err), err
 	}
 
 	// Some successful operations deliberately return no representation
 	if output == nil || res.StatusCode == http.StatusNoContent {
-		return nil
+		return false, nil
 	}
 
+	// The service already acted on the request, so a body that fails to decode is not retried
 	err = json.NewDecoder(res.Body).Decode(output)
 	if err != nil {
-		return fmt.Errorf("error parsing response body: %w", err)
+		return false, fmt.Errorf("error parsing response body: %w", err)
 	}
 
-	return nil
+	return false, nil
+}
+
+// retryableRejection reports whether a rejection is an unknown error or the service being unavailable
+func retryableRejection(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		// The error body could not be read
+		return true
+	}
+
+	switch apiErr.Code {
+	case "unknown_error", "service_unavailable", "internal_server_error":
+		return true
+	default:
+		return false
+	}
+}
+
+func waitToRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("%w: %w", ErrRequestAborted, ctx.Err())
+	case <-timer.C:
+		return nil
+	}
+}
+
+// retryRequest copies a request for its next attempt, keeping the request ID that ties the attempts together
+func retryRequest(req *http.Request, retry int) (*http.Request, error) {
+	next := req.Clone(req.Context())
+	if req.GetBody != nil {
+		body, err := req.GetBody()
+		if err != nil {
+			return nil, fmt.Errorf("rewind request body: %w", err)
+		}
+		next.Body = body
+	}
+	next.Header.Set("X-Api-Blob-Request-Attempt", strconv.Itoa(retry))
+
+	return next, nil
 }
 
 // requestStoreID uses the configured store first and falls back to a read-write token

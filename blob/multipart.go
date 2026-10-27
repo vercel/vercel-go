@@ -71,8 +71,7 @@ func (u *MultipartUploader) Upload() MultipartUpload {
 
 // UploadPart uploads one in-memory part
 func (u *MultipartUploader) UploadPart(ctx context.Context, partNumber int, body []byte) (UploadPartResult, error) {
-	reader := bytes.NewReader(body)
-	part, err := u.client.uploadPart(ctx, u.pathname, u.upload, partNumber, reader, int64(len(body)), &u.config)
+	part, err := u.client.uploadPart(ctx, u.pathname, u.upload, partNumber, uploadBody{data: body}, &u.config)
 	if err != nil {
 		return UploadPartResult{}, err
 	}
@@ -86,7 +85,7 @@ func (u *MultipartUploader) UploadPartStream(ctx context.Context, partNumber int
 		return UploadPartResult{}, newValidationError("body", "part body is required")
 	}
 
-	part, err := u.client.uploadPart(ctx, u.pathname, u.upload, partNumber, body, -1, &u.config)
+	part, err := u.client.uploadPart(ctx, u.pathname, u.upload, partNumber, uploadBody{stream: body}, &u.config)
 	if err != nil {
 		return UploadPartResult{}, err
 	}
@@ -124,7 +123,7 @@ func (c *Client) createMultipartUpload(ctx context.Context, pathname string, con
 }
 
 // uploadPart sends one body into an existing multipart upload
-func (c *Client) uploadPart(ctx context.Context, pathname string, upload MultipartUpload, partNumber int, body io.Reader, contentLength int64, config *writeConfig) (UploadedPart, error) {
+func (c *Client) uploadPart(ctx context.Context, pathname string, upload MultipartUpload, partNumber int, body uploadBody, config *writeConfig) (UploadedPart, error) {
 	// All three identifiers are needed to prevent a part from landing in another upload
 	err := validateUpload(upload)
 	if err != nil {
@@ -138,14 +137,10 @@ func (c *Client) uploadPart(ctx context.Context, pathname string, upload Multipa
 	partConfig := *config
 	partConfig.ifMatch = ""
 
-	progress := newProgressReader(body, contentLength, partConfig.onUploadProgress)
 	query := url.Values{"pathname": []string{pathname}}
-	req, err := c.newAPIRequest(ctx, http.MethodPost, "/mpu?"+query.Encode(), progress)
+	req, progress, err := c.newUploadRequest(ctx, http.MethodPost, "/mpu?"+query.Encode(), body, partConfig.onUploadProgress)
 	if err != nil {
 		return UploadedPart{}, err
-	}
-	if contentLength >= 0 {
-		req.ContentLength = contentLength
 	}
 
 	req.Header.Set("X-Mpu-Action", "upload")
@@ -223,7 +218,6 @@ func (c *Client) putMultipart(ctx context.Context, pathname string, body io.Read
 		return PutResult{}, err
 	}
 
-	buffer := make([]byte, multipartPartSize)
 	parts := make([]UploadedPart, 0, 1)
 	for partNumber := 1; ; partNumber++ {
 		// Stop before consuming another non-repeatable part after cancellation
@@ -232,6 +226,8 @@ func (c *Client) putMultipart(ctx context.Context, pathname string, body io.Read
 			return PutResult{}, fmt.Errorf("%w: %w", ErrRequestAborted, ctxErr)
 		}
 
+		// An abandoned attempt may still be reading the last part's buffer, so each part gets its own
+		buffer := make([]byte, multipartPartSize)
 		readCount, readErr := io.ReadFull(body, buffer)
 		if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 			return PutResult{}, fmt.Errorf("read multipart body: %w", readErr)

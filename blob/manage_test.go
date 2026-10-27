@@ -248,6 +248,7 @@ func TestListAllStopsEarlyAndReportsFailures(t *testing.T) {
 				return mockResponse(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable"}}`, nil)
 			},
 		)
+		client.retries = 0
 
 		var blobs []Info
 		var errs []error
