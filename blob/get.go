@@ -147,7 +147,11 @@ const blobHostSuffix = ".blob.vercel-storage.com"
 // It also returns the blob's access, which decides whether the download carries the token
 func (c *Client) objectURL(urlOrPathname string, token string) (string, string, Access, error) {
 	// Full URLs retain their access domain and must point at Vercel Blob
-	if strings.HasPrefix(urlOrPathname, "http://") || strings.HasPrefix(urlOrPathname, "https://") {
+	if isURL(urlOrPathname) {
+		err := rejectDotSegments("urlOrPathname", urlOrPathname)
+		if err != nil {
+			return "", "", "", err
+		}
 		parsed, err := url.Parse(urlOrPathname)
 		if err != nil {
 			return "", "", "", newValidationError("urlOrPathname", fmt.Sprintf("parse blob URL: %v", err))

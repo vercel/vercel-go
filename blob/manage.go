@@ -17,6 +17,10 @@ func (c *Client) Head(ctx context.Context, urlOrPathname string, options *HeadOp
 	if urlOrPathname == "" {
 		return HeadResult{}, newValidationError("urlOrPathname", "URL or pathname is required")
 	}
+	err := rejectDotSegments("urlOrPathname", urlOrPathname)
+	if err != nil {
+		return HeadResult{}, err
+	}
 
 	// Metadata lookup uses the API so it does not populate the object CDN cache
 	query := url.Values{"url": []string{urlOrPathname}}
@@ -123,6 +127,10 @@ func (c *Client) Delete(ctx context.Context, urlOrPathname string, options *Dele
 	if urlOrPathname == "" {
 		return newValidationError("urlOrPathname", "URL or pathname is required")
 	}
+	err := rejectDotSegments("urlOrPathname", urlOrPathname)
+	if err != nil {
+		return err
+	}
 
 	// Only a single deletion takes an ETag, because the API accepts one for the whole request
 	config := optionsValue(options)
@@ -142,6 +150,12 @@ func (c *Client) deleteMany(ctx context.Context, urlsOrPathnames []string, ifMat
 	}
 	if slices.Contains(urlsOrPathnames, "") {
 		return newValidationError("urlsOrPathnames", "URL or pathname cannot be empty")
+	}
+	for _, urlOrPathname := range urlsOrPathnames {
+		err := rejectDotSegments("urlsOrPathnames", urlOrPathname)
+		if err != nil {
+			return err
+		}
 	}
 
 	// Encode all targets as one JSON document to match @vercel/blob del

@@ -345,6 +345,33 @@ func TestWriteValidationAvoidsRequestsAndBodyReads(t *testing.T) {
 			errorText: `pathname cannot contain "//"`,
 		},
 		{
+			name: "dot segment",
+			call: func(client *Client, body io.Reader) error {
+				_, err := client.PutStream(t.Context(), "dir/../a.txt", body, nil)
+				return err
+			},
+			parameter: "pathname",
+			errorText: `pathname cannot contain "." or ".." segments`,
+		},
+		{
+			name: "control character",
+			call: func(client *Client, body io.Reader) error {
+				_, err := client.PutStream(t.Context(), "line\nbreak.txt", body, nil)
+				return err
+			},
+			parameter: "pathname",
+			errorText: "pathname cannot contain control characters",
+		},
+		{
+			name: "dotted copy source",
+			call: func(client *Client, _ io.Reader) error {
+				_, err := client.Copy(t.Context(), "https://storeid.public.blob.vercel-storage.com/dir/../source.txt", "a.txt", nil)
+				return err
+			},
+			parameter: "fromURL",
+			errorText: `"." or ".." segments`,
+		},
+		{
 			name: "negative cache age",
 			call: func(client *Client, body io.Reader) error {
 				_, err := client.PutStream(t.Context(), "a.txt", body, &PutOptions{CacheControlMaxAge: -time.Minute})
@@ -709,6 +736,8 @@ func TestGetStreamValidatesAddressingBeforeTransport(t *testing.T) {
 		{name: "foreign URL", client: newMockClientWithoutHandlers, target: "https://example.com/a.txt", parameter: "urlOrPathname", errorText: "URL does not point to a Vercel Blob store"},
 		{name: "unencrypted private URL", client: newMockClientWithoutHandlers, target: "http://storeid.private.blob.vercel-storage.com/a.txt", parameter: "urlOrPathname", errorText: "a private blob URL must use https"},
 		{name: "double slash pathname", client: newMockClientWithoutHandlers, target: "a//b", parameter: "pathname", errorText: `pathname cannot contain "//"`},
+		{name: "dotted pathname", client: newMockClientWithoutHandlers, target: "dir/../a.txt", parameter: "pathname", errorText: `"." or ".." segments`},
+		{name: "dotted URL", client: newMockClientWithoutHandlers, target: `https://storeid.public.blob.vercel-storage.com/dir\..\a.txt`, parameter: "urlOrPathname", errorText: `"." or ".." segments`},
 		{name: "missing store ID", client: newOIDCClientWithoutStore, target: "a.txt", parameter: "urlOrPathname", errorText: "a store ID is required when downloading by pathname"},
 	}
 
