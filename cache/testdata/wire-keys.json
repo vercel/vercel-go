@@ -1,0 +1,62 @@
+[
+  {
+    "key": "",
+    "namespace": "",
+    "separator": "",
+    "wire": "1505"
+  },
+  {
+    "key": "key",
+    "namespace": "",
+    "separator": "",
+    "wire": "b876d32"
+  },
+  {
+    "key": "hello",
+    "namespace": "",
+    "separator": "",
+    "wire": "a9cede7"
+  },
+  {
+    "key": "café",
+    "namespace": "",
+    "separator": "",
+    "wire": "7c70bf28"
+  },
+  {
+    "key": "中文",
+    "namespace": "",
+    "separator": "",
+    "wire": "62090f"
+  },
+  {
+    "key": "😀",
+    "namespace": "",
+    "separator": "",
+    "wire": "50fe98"
+  },
+  {
+    "key": "a😀𐐀z",
+    "namespace": "",
+    "separator": "",
+    "wire": "50a368c2"
+  },
+  {
+    "key": "key",
+    "namespace": "products",
+    "separator": "",
+    "wire": "products$b876d32"
+  },
+  {
+    "key": "😀",
+    "namespace": "products",
+    "separator": ":",
+    "wire": "products:50fe98"
+  },
+  {
+    "key": "中文",
+    "namespace": "商店",
+    "separator": "/",
+    "wire": "商店/62090f"
+  }
+]

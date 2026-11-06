@@ -1,0 +1,241 @@
+// Package cache provides JSON access to Vercel Runtime Cache through the
+// endpoint configured by the runtime. In Hive, the egress proxy injects the
+// credential; this package does not read request headers or mint tokens.
+package cache
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+// ClientOptions configures a client. Its zero value selects all defaults.
+type ClientOptions struct {
+	// Namespace prefixes hashed keys. Tags are never namespaced.
+	Namespace string
+	// NamespaceSeparator defaults to "$".
+	NamespaceSeparator string
+	// KeyHashFunction defaults to the JavaScript SDK's djb2 XOR hash over UTF-16.
+	// A custom function must be safe for concurrent use.
+	KeyHashFunction func(string) string
+	// Timeout covers each request including reading its body. Zero uses
+	// RUNTIME_CACHE_TIMEOUT (milliseconds), or 500 milliseconds when unset.
+	Timeout time.Duration
+	// HTTPClient is copied. Redirects are disabled to keep runtime headers on
+	// their configured endpoint. Its transport must support concurrent use.
+	HTTPClient *http.Client
+}
+
+// Client accesses Runtime Cache and may be shared by goroutines.
+// Construct it with NewFromEnv.
+type Client struct {
+	endpoint   string
+	headers    http.Header
+	namespace  string
+	separator  string
+	hash       func(string) string
+	timeout    time.Duration
+	httpClient *http.Client
+}
+
+// ErrNotFound reports a missing or non-fresh cache entry.
+var ErrNotFound = errors.New("runtime cache: entry not found")
+
+// ValidationError identifies invalid configuration or operation input.
+type ValidationError struct {
+	Parameter string
+	Message   string
+}
+
+func (e *ValidationError) Error() string { return "runtime cache: " + e.Parameter + ": " + e.Message }
+
+// APIError reports an unexpected HTTP status. Response bodies and credentials
+// are deliberately excluded.
+type APIError struct {
+	Operation  string
+	StatusCode int
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("runtime cache %s: HTTP %d", e.Operation, e.StatusCode)
+}
+
+func invalid(field, message string) error {
+	return &ValidationError{Parameter: field, Message: message}
+}
+
+// NewFromEnv reads RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS once.
+// The latter must be a JSON object of strings; {} is valid for Hive's credential
+// injection. Missing, invalid, or disabled configuration returns an error.
+// There is no process-local fallback and no sc-* request-header support.
+func NewFromEnv(options *ClientOptions) (*Client, error) {
+	if os.Getenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE") == "true" {
+		return nil, invalid("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "HTTP cache is disabled")
+	}
+	endpoint := os.Getenv("RUNTIME_CACHE_ENDPOINT")
+	u, err := url.Parse(endpoint)
+	if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Opaque != "" {
+		return nil, invalid("RUNTIME_CACHE_ENDPOINT", "must be an absolute HTTP(S) URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
+		return nil, invalid("RUNTIME_CACHE_ENDPOINT", "must not contain user info, query, or fragment")
+	}
+	// Decode values separately: encoding/json accepts null into a string, but
+	// runtime headers must contain actual strings.
+	var raw map[string]json.RawMessage
+	err = json.Unmarshal([]byte(os.Getenv("RUNTIME_CACHE_HEADERS")), &raw)
+	if err != nil || raw == nil {
+		return nil, invalid("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
+	}
+	headers := make(http.Header, len(raw))
+	for name, value := range raw {
+		var s string
+		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &s) != nil || !validHeaderName(name) || !validHeaderValue(s) {
+			return nil, invalid("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
+		}
+		canonical := http.CanonicalHeaderKey(name)
+		if _, exists := headers[canonical]; exists {
+			return nil, invalid("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
+		}
+		headers.Set(name, s)
+	}
+	var opts ClientOptions
+	if options != nil {
+		opts = *options
+	}
+	if opts.Timeout == 0 {
+		opts.Timeout = 500 * time.Millisecond
+		if rawTimeout := os.Getenv("RUNTIME_CACHE_TIMEOUT"); rawTimeout != "" {
+			ms, err := strconv.ParseInt(rawTimeout, 10, 64)
+			if err != nil || ms <= 0 || ms > int64((1<<63-1)/time.Millisecond) {
+				return nil, invalid("RUNTIME_CACHE_TIMEOUT", "must be positive integer milliseconds within time.Duration range")
+			}
+			opts.Timeout = time.Duration(ms) * time.Millisecond
+		}
+	}
+	if opts.Timeout < 0 {
+		return nil, invalid("ClientOptions.Timeout", "must not be negative")
+	}
+	if !utf8.ValidString(opts.Namespace) {
+		return nil, invalid("ClientOptions.Namespace", "must be valid UTF-8")
+	}
+	if !utf8.ValidString(opts.NamespaceSeparator) {
+		return nil, invalid("ClientOptions.NamespaceSeparator", "must be valid UTF-8")
+	}
+	if opts.NamespaceSeparator == "" {
+		opts.NamespaceSeparator = "$"
+	}
+	if opts.KeyHashFunction == nil {
+		opts.KeyHashFunction = defaultKeyHash
+	}
+	client := &http.Client{}
+	if opts.HTTPClient != nil {
+		*client = *opts.HTTPClient
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Client{
+		endpoint: strings.TrimRight(endpoint, "/") + "/", headers: headers,
+		namespace: opts.Namespace, separator: opts.NamespaceSeparator, hash: opts.KeyHashFunction,
+		timeout: opts.Timeout, httpClient: client,
+	}, nil
+}
+
+func validHeaderName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, ch := range s {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || strings.ContainsRune("!#$%&'*+-.^_`|~", ch) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validHeaderValue(s string) bool {
+	for _, ch := range s {
+		if ch == 127 || (ch < 32 && ch != '\t') {
+			return false
+		}
+	}
+	return true
+}
+
+func defaultKeyHash(key string) string {
+	hash := uint32(5381)
+	for _, unit := range utf16.Encode([]rune(key)) {
+		hash = hash*33 ^ uint32(unit)
+	}
+	return strconv.FormatUint(uint64(hash), 16)
+}
+
+func (c *Client) itemURL(key string) (string, error) {
+	if !utf8.ValidString(key) {
+		return "", invalid("key", "must be valid UTF-8")
+	}
+	wire := c.hash(key)
+	if c.namespace != "" {
+		wire = c.namespace + c.separator + wire
+	}
+	if !utf8.ValidString(wire) || wire == "" || wire == "." || wire == ".." || reservedItemKey(wire) {
+		return "", invalid("key", "transformed key is invalid or reserved")
+	}
+	return c.endpoint + url.PathEscape(wire), nil
+}
+
+// reservedItemKey mirrors the cache service's control routes and storage fields.
+// Check after transformation: an application namespace can make a key safe.
+func reservedItemKey(key string) bool {
+	switch key {
+	case "revalidate", "invalidate", "areTagsTouched", "mostRecentTagExpiration", "x-size":
+		return true
+	default:
+		return strings.HasPrefix(key, "x-tags:")
+	}
+}
+
+// request keeps the timeout active while the response body is consumed.
+func (c *Client) request(ctx context.Context, operation, method, target string, headers http.Header, body string, handle func(*http.Response) error) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("runtime cache %s: %w", operation, err)
+	}
+	req.Header = c.headers.Clone()
+	for key, values := range headers {
+		req.Header[key] = append([]string(nil), values...)
+	}
+	res, err := c.httpClient.Do(req)
+	if err != nil {
+		// Strip the URL, which may contain runtime routing information, while
+		// retaining errors.Is support for cancellation and transport failures.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return fmt.Errorf("runtime cache %s: %w", operation, err)
+	}
+	defer res.Body.Close() //nolint:errcheck
+	if handle == nil {
+		return checkStatus(operation, res.StatusCode)
+	}
+	return handle(res)
+}
+
+func checkStatus(operation string, status int) error {
+	if status != http.StatusOK {
+		return &APIError{Operation: operation, StatusCode: status}
+	}
+	return nil
+}
