@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,9 +57,9 @@ func newServer(t *testing.T, status int, response string) (*httptest.Server, *[]
 func newClient(t *testing.T, server *httptest.Server) *schedules.Client {
 	t.Helper()
 
-	client, err := schedules.NewFromToken("token", &schedules.ClientOptions{BaseURL: server.URL})
+	client, err := schedules.New(&schedules.ClientOptions{BaseURL: server.URL, Token: "token"})
 	if err != nil {
-		t.Fatalf("NewFromToken() error = %v", err)
+		t.Fatalf("New() error = %v", err)
 	}
 
 	return client
@@ -307,16 +308,16 @@ func TestInvalidInputIsRejectedBeforeARequest(t *testing.T) {
 	}
 }
 
-func TestNewFromEnvReadsTheTokenFileForEveryRequest(t *testing.T) {
+func TestNewReadsTheTokenFileForEveryRequest(t *testing.T) {
 	server, received := newServer(t, http.StatusOK, cronSchedule)
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", tokenFile)
 	t.Setenv("VERCEL_OIDC_TOKEN", "stale")
 	t.Setenv("VERCEL_SCHEDULE_DEV_API_VERSION", "")
 
-	client, err := schedules.NewFromEnv(&schedules.ClientOptions{BaseURL: server.URL})
+	client, err := schedules.New(&schedules.ClientOptions{BaseURL: server.URL})
 	if err != nil {
-		t.Fatalf("NewFromEnv() error = %v", err)
+		t.Fatalf("New() error = %v", err)
 	}
 	for _, token := range []string{"first", "refreshed"} {
 		err = os.WriteFile(tokenFile, []byte(token+"\n"), 0o600)
@@ -348,9 +349,9 @@ func TestTheLocalAPISendsTheDevToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewFromRequest() error = %v", err)
 	}
-	fromEnv, err := schedules.NewFromEnv(nil)
+	fromEnv, err := schedules.New(nil)
 	if err != nil {
-		t.Fatalf("NewFromEnv() error = %v", err)
+		t.Fatalf("New() error = %v", err)
 	}
 	for _, client := range []*schedules.Client{fromRequest, fromEnv} {
 		_, err = client.Get(t.Context(), "cleanup", nil)
@@ -384,5 +385,37 @@ func TestNewFromRequestUsesTheRequestToken(t *testing.T) {
 
 	if (*received)[0].Authorization != "Bearer request-token" {
 		t.Fatalf("Authorization = %q; want the request's token", (*received)[0].Authorization)
+	}
+}
+
+func TestNewFailsWithoutATokenInTheEnvironment(t *testing.T) {
+	// A Vercel Function gets its token with each request, not in the environment.
+	t.Setenv("VERCEL_OIDC_TOKEN_FILE", "")
+	t.Setenv("VERCEL_OIDC_TOKEN", "")
+	t.Setenv("VERCEL_SCHEDULE_DEV_API_VERSION", "")
+
+	_, err := schedules.New(nil)
+	if err == nil || !strings.Contains(err.Error(), "NewFromRequest") {
+		t.Fatalf("New() error = %v; want it to name NewFromRequest", err)
+	}
+}
+
+func TestClientOptionsTokenReplacesTheRequestToken(t *testing.T) {
+	server, received := newServer(t, http.StatusOK, cronSchedule)
+	t.Setenv("VERCEL_OIDC_TOKEN", "environment-token")
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	r.Header.Set("X-Vercel-Oidc-Token", "request-token")
+	client, err := schedules.NewFromRequest(r, &schedules.ClientOptions{BaseURL: server.URL, Token: "explicit-token"})
+	if err != nil {
+		t.Fatalf("NewFromRequest() error = %v", err)
+	}
+	_, err = client.Get(t.Context(), "cleanup", nil)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+
+	if (*received)[0].Authorization != "Bearer explicit-token" {
+		t.Fatalf("Authorization = %q; want ClientOptions.Token", (*received)[0].Authorization)
 	}
 }

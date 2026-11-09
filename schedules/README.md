@@ -1,6 +1,6 @@
 # Vercel Schedules for Go
 
-`github.com/vercel/vercel-go/schedules` reads the details of a [Vercel Schedules](https://vercel.com/docs/schedules) run inside a schedule command: which schedule started it, the run's execution ID, and when it was scheduled.  
+`github.com/vercel/vercel-go/schedules` manages [Vercel Schedules](https://vercel.com/docs/schedules) and reads the details of a run inside a schedule command: which schedule started it, the run's execution ID, and when it was scheduled.  
 It's the Go counterpart of `ScheduleMetadata` in the JavaScript [`@vercel/schedules`](https://vercel.com/docs/schedules/sdk) package.
 
 ```sh
@@ -10,33 +10,42 @@ go get github.com/vercel/vercel-go/schedules
 ## Manage schedules
 
 `Client` creates and manages schedules that send each firing to a Vercel Queue
-topic. In a Vercel Function, create a client for each request with
-`NewFromRequest`, which authenticates with the request's OIDC token:
+topic. `New` authenticates with the project's Vercel OIDC token, so it needs no
+configuration:
+
+```go
+client, err := schedules.New(nil)
+if err != nil {
+	log.Fatal(err)
+}
+
+// Every day at 03:00 in Los Angeles
+_, err = client.Create(ctx, "cleanup", schedules.Expression{Cron: "0 3 * * *"}, "scheduled-cleanup", &schedules.CreateOptions{
+	Timezone: "America/Los_Angeles",
+})
+
+// Once, in an hour. A time with seconds rounds up to the next minute.
+_, err = client.Create(ctx, "follow-up", schedules.Expression{At: time.Now().Add(time.Hour)}, "send-report", nil)
+```
+
+`New` reads the token from the file `VERCEL_OIDC_TOKEN_FILE` names, or from
+`VERCEL_OIDC_TOKEN`. Vercel sets one of them in a schedule command, a daemon,
+and a build. Locally, run `vercel env pull` first. Under `vercel dev`, the
+client uses the local Schedules API and its token.
+
+A Vercel Function gets its token with each request instead. Unless
+`VERCEL_OIDC_TOKEN_FILE` is set there, create a client for each request with
+`NewFromRequest`:
 
 ```go
 func handler(w http.ResponseWriter, r *http.Request) {
 	client, err := schedules.NewFromRequest(r, nil)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	// Every day at 03:00 in Los Angeles
-	_, err = client.Create(r.Context(), "cleanup", schedules.Expression{Cron: "0 3 * * *"}, "scheduled-cleanup", &schedules.CreateOptions{
-		Timezone: "America/Los_Angeles",
-	})
-	// ...
-
-	// Once, in an hour. A time with seconds rounds up to the next minute.
-	_, err = client.Create(r.Context(), "follow-up", schedules.Expression{At: time.Now().Add(time.Hour)}, "send-report", nil)
 	// ...
 }
 ```
 
-Outside a request, such as in a schedule command or a daemon, use
-`NewFromEnv`, which reads `VERCEL_OIDC_TOKEN_FILE` or `VERCEL_OIDC_TOKEN`.
-Locally, run `vercel env pull` first. Under `vercel dev`, both constructors use
-the local Schedules API and its token.
+`ClientOptions.Token` replaces the OIDC token with a fixed bearer token, which
+is useful in tests.
 
 | Method    | Does                                                    |
 | --------- | ------------------------------------------------------- |

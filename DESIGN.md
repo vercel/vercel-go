@@ -4,7 +4,7 @@ Rules for modules that wrap a Vercel API in a client, taken from the API shape `
 
 ## Constructors
 
-- DO reserve `New` for the automatic constructor: one that finds its credentials wherever the code runs, including Functions, builds, daemons, and local development. Blob has none yet, because a Function's credential arrives with its request.
+- DO reserve `New` for the automatic constructor: one that finds its credentials wherever the code runs, including Functions, builds, daemons, and local development. Blob has none yet, because a Function's credential arrives with its request. `schedules.New` reads the Vercel OIDC token from the environment, which a Function has only where the platform sets `VERCEL_OIDC_TOKEN_FILE`.
 - DO name every other constructor for where its credential comes from: `NewFromRequest`, `NewFromToken`, `NewFromEnv`, `NewFromTokenSource`. Taking an `*http.Request` isn't the automatic experience, so that constructor isn't `New`.
 - DO return `(*Client, error)` and take the options pointer last. Share `ClientOptions`, and give a constructor its own type only when it needs more, as `NewFromTokenSourceOptions` does.
 

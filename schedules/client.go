@@ -26,7 +26,7 @@ const (
 	maximumErrorBodySize     = 64 << 10
 )
 
-var errNoToken = errors.New("schedules: no Vercel OIDC token: set " + oidcTokenEnvironment + " or " + oidcTokenFileEnvironment + " (run `vercel env pull` locally), use NewFromRequest in a Vercel Function, or use NewFromToken")
+var errNoToken = errors.New("schedules: no Vercel OIDC token: " + oidcTokenFileEnvironment + " and " + oidcTokenEnvironment + " are not set. Use NewFromRequest in a Vercel Function, run `vercel env pull` locally, or set ClientOptions.Token")
 
 // Client calls the Vercel Schedules API.
 type Client struct {
@@ -43,6 +43,41 @@ type ClientOptions struct {
 	// BaseURL overrides the Schedules API endpoint. It defaults to
 	// VERCEL_SCHEDULE_BASE_URL, then to the public endpoint.
 	BaseURL string
+	// Token is sent as the bearer token of every request, instead of the
+	// credential the constructor would find. It is fixed for the life of the
+	// client, so it suits tests more than a Vercel OIDC token, which expires.
+	Token string
+}
+
+// New creates a client that authenticates with the Vercel OIDC token in the
+// environment. It needs no configuration in a schedule command, a daemon, or a
+// build, and locally after vercel env pull.
+//
+// It reads the token for every request, because the platform refreshes it in
+// place: from the file VERCEL_OIDC_TOKEN_FILE names when it is set, as in
+// @vercel/oidc, and otherwise from VERCEL_OIDC_TOKEN.
+//
+// A Vercel Function gets its token with each request instead, so New fails
+// there unless the platform sets VERCEL_OIDC_TOKEN_FILE. Use NewFromRequest.
+//
+// Under vercel dev, which serves a local Schedules API and advertises it in
+// VERCEL_SCHEDULE_BASE_URL, requests to that API send VERCEL_SCHEDULE_TOKEN
+// instead.
+func New(options *ClientOptions) (*Client, error) {
+	client, err := newClient(options)
+	if err != nil {
+		return nil, err
+	}
+	if client.token != nil {
+		return client, nil
+	}
+
+	client.token, err = environmentToken(client.baseURL)
+	if err != nil {
+		return nil, err
+	}
+
+	return client, nil
 }
 
 // NewFromRequest creates a client that authenticates with the Vercel OIDC
@@ -51,7 +86,7 @@ type ClientOptions struct {
 // A Vercel Function receives the token in the x-vercel-oidc-token request
 // header, which is read once here, so create a client for every request.
 // Without that header, as in local development, it reads the environment like
-// NewFromEnv.
+// New.
 func NewFromRequest(r *http.Request, options *ClientOptions) (*Client, error) {
 	if r == nil {
 		return nil, newValidationError("r", "schedules: request is required")
@@ -60,6 +95,9 @@ func NewFromRequest(r *http.Request, options *ClientOptions) (*Client, error) {
 	client, err := newClient(options)
 	if err != nil {
 		return nil, err
+	}
+	if client.token != nil {
+		return client, nil
 	}
 
 	token := strings.TrimSpace(r.Header.Get(oidcTokenHeader))
@@ -73,48 +111,6 @@ func NewFromRequest(r *http.Request, options *ClientOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	return client, nil
-}
-
-// NewFromEnv creates a client that authenticates with the environment, which
-// suits code with no incoming request, such as a schedule command, a daemon,
-// or a build.
-//
-// It reads the Vercel OIDC token for every request, because the platform
-// refreshes it in place: from the file VERCEL_OIDC_TOKEN_FILE names when it is
-// set, as in @vercel/oidc, and otherwise from VERCEL_OIDC_TOKEN.
-//
-// Under vercel dev, which serves a local Schedules API and advertises it in
-// VERCEL_SCHEDULE_BASE_URL, requests to that API send VERCEL_SCHEDULE_TOKEN
-// instead.
-func NewFromEnv(options *ClientOptions) (*Client, error) {
-	client, err := newClient(options)
-	if err != nil {
-		return nil, err
-	}
-
-	client.token, err = environmentToken(client.baseURL)
-	if err != nil {
-		return nil, err
-	}
-
-	return client, nil
-}
-
-// NewFromToken creates a client that authenticates with token. It never reads
-// a credential from the environment.
-func NewFromToken(token string, options *ClientOptions) (*Client, error) {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return nil, newValidationError("token", "schedules: token is required")
-	}
-
-	client, err := newClient(options)
-	if err != nil {
-		return nil, err
-	}
-	client.token = staticToken(token)
 
 	return client, nil
 }
@@ -136,7 +132,13 @@ func newClient(options *ClientOptions) (*Client, error) {
 		httpClient = http.DefaultClient
 	}
 
-	return &Client{baseURL: baseURL, httpClient: httpClient}, nil
+	client := &Client{baseURL: baseURL, httpClient: httpClient}
+	token := strings.TrimSpace(value.Token)
+	if token != "" {
+		client.token = staticToken(token)
+	}
+
+	return client, nil
 }
 
 func validateBaseURL(baseURL string, parameter string) (string, error) {
@@ -177,7 +179,7 @@ func environmentToken(baseURL string) (func(context.Context) (string, error), er
 		}
 		token := strings.TrimSpace(os.Getenv(devTokenEnvironment))
 		if token == "" {
-			return nil, newValidationError(devTokenEnvironment, "schedules: the local Schedules API requires "+devTokenEnvironment)
+			return nil, newValidationError(devTokenEnvironment, "schedules: the local Schedules API requires "+devTokenEnvironment+" or ClientOptions.Token")
 		}
 
 		return staticToken(token), nil

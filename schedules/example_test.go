@@ -1,13 +1,32 @@
 package schedules_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/vercel/vercel-go/schedules"
 )
+
+//nolint:testableexamples // Running this example requires the Schedules API and a Vercel OIDC token
+func ExampleNew() {
+	client, err := schedules.New(nil)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+
+	// Every day at 03:00 UTC
+	schedule, err := client.Create(context.Background(), "cleanup", schedules.Expression{Cron: "0 3 * * *"}, "scheduled-cleanup", nil)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	fmt.Println(schedule.State)
+}
 
 //nolint:testableexamples // Running this example requires the Schedules API and a Vercel OIDC token
 func ExampleClient_Create() {
