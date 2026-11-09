@@ -15,6 +15,17 @@ const executionIDVar = "VERCEL_SCHEDULE_EXECUTION_ID"
 // schedule firing, such as when a schedule command is run by hand.
 var ErrNotScheduleInvocation = errors.New("schedules: not a schedule invocation: " + executionIDVar + " is not set")
 
+// Source is how a schedule was defined.
+type Source string
+
+const (
+	// SourceStatic is a schedule declared in project configuration and synced
+	// on deploy.
+	SourceStatic Source = "static"
+	// SourceDynamic is a schedule created at runtime through the Schedules API.
+	SourceDynamic Source = "dynamic"
+)
+
 // Metadata is one firing of a schedule.
 type Metadata struct {
 	// ScheduleID identifies the schedule.
@@ -28,8 +39,8 @@ type Metadata struct {
 	// ScheduledAt is when the firing was scheduled to run, in UTC. It does not
 	// include jitter, so the firing may start later.
 	ScheduledAt time.Time
-	// Source is how the schedule was defined, such as "static".
-	Source string
+	// Source is how the schedule was defined.
+	Source Source
 	// Expression is the schedule's cron expression, or the local datetime of a
 	// one-time schedule.
 	Expression string
@@ -65,7 +76,7 @@ func readMetadata(getenv func(string) string) (Metadata, error) {
 		Name:        r.require("VERCEL_SCHEDULE_NAME"),
 		Namespace:   r.require("VERCEL_SCHEDULE_NAMESPACE"),
 		ScheduledAt: r.timestamp("VERCEL_SCHEDULE_SCHEDULED_AT"),
-		Source:      r.require("VERCEL_SCHEDULE_SOURCE"),
+		Source:      Source(r.require("VERCEL_SCHEDULE_SOURCE")),
 		Expression:  r.require("VERCEL_SCHEDULE_EXPRESSION"),
 	}
 	if r.err != nil {

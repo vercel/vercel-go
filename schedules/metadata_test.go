@@ -26,7 +26,7 @@ var firing = schedules.Metadata{
 	Name:        "nightly",
 	Namespace:   "default",
 	ScheduledAt: time.Date(2026, 9, 2, 12, 0, 0, 0, time.UTC),
-	Source:      "static",
+	Source:      schedules.SourceStatic,
 	Expression:  "0 12 * * *",
 }
 
