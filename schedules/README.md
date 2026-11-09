@@ -7,6 +7,53 @@ It's the Go counterpart of `ScheduleMetadata` in the JavaScript [`@vercel/schedu
 go get github.com/vercel/vercel-go/schedules
 ```
 
+## Manage schedules
+
+`Client` creates and manages schedules that send each firing to a Vercel Queue
+topic. In a Vercel Function, create a client for each request with
+`NewFromRequest`, which authenticates with the request's OIDC token:
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	client, err := schedules.NewFromRequest(r, nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	// Every day at 03:00 in Los Angeles
+	_, err = client.Create(r.Context(), "cleanup", schedules.Expression{Cron: "0 3 * * *"}, "scheduled-cleanup", &schedules.CreateOptions{
+		Timezone: "America/Los_Angeles",
+	})
+	// ...
+
+	// Once, in an hour. A time with seconds rounds up to the next minute.
+	_, err = client.Create(r.Context(), "follow-up", schedules.Expression{At: time.Now().Add(time.Hour)}, "send-report", nil)
+	// ...
+}
+```
+
+Outside a request, such as in a schedule command or a daemon, use
+`NewFromEnv`, which reads `VERCEL_OIDC_TOKEN_FILE` or `VERCEL_OIDC_TOKEN`.
+Locally, run `vercel env pull` first. Under `vercel dev`, both constructors use
+the local Schedules API and its token.
+
+| Method    | Does                                                    |
+| --------- | ------------------------------------------------------- |
+| `Create`  | Creates a schedule. A taken name fails with `ErrAlreadyExists`. |
+| `Get`     | Returns a schedule. A missing one fails with `ErrNotFound`. |
+| `List`    | Returns one page of schedules.                          |
+| `ListAll` | Iterates every schedule, following the cursor.          |
+| `Update`  | Changes the fields its options set.                     |
+| `Enable`  | Resumes a schedule, optionally only until a time.       |
+| `Disable` | Pauses a schedule.                                      |
+| `Invoke`  | Fires a schedule now.                                   |
+| `Delete`  | Deletes a schedule.                                     |
+
+Every method takes the schedule's namespace in its options, and uses the
+`default` namespace without one. A rejected request returns an `*APIError` with
+the API's error `Code`.
+
 ## Run a Go program on a schedule
 
 A schedule with `run` builds an image from the Dockerfile at `entrypoint`, using `root` as the build context. Each time the schedule fires, Vercel runs the command in that image:

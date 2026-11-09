@@ -16,6 +16,7 @@ Rules for modules that wrap a Vercel API in a client, taken from the API shape `
 - DO share an options type between variants with the same policy: `Put` and `PutStream` take `PutOptions`, and `CreateClientUploadToken` and `PresignUpload` take `PresignOptions`.
 - DO give a bound helper its options when it is created. `MultipartUploader` takes `MultipartOptions` when created or resumed, and `UploadPart` and `Complete` take none.
 - DO make each field's zero value its default. DO NOT use pointers such as `*bool` for optional values. A field with a third state is an enum whose zero constant defers to the service, like `OverwriteDefault`, and undeclared values are rejected.
+- DO add a `RemoveFoo bool` next to `Foo` when an update can clear a value, since the zero `Foo` leaves it unchanged, and reject both being set. `schedules.UpdateOptions` has `Jitter` and `RemoveJitter`.
 - DO copy the options a client or uploader keeps, including slices, rather than keeping the caller's struct.
 - DO name the field at fault as `FooOptions.Field` in a `*ValidationError`, such as `PutOptions.IfMatch`.
 
