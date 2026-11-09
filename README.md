@@ -1,9 +1,26 @@
 # Vercel Go SDK
 
-This repository contains a Go SDK for interacting with Vercel services. Currently, it provides 2 packages:
+This repository contains a Go SDK for interacting with Vercel services. Currently, it provides 3 packages:
 
 - [`github.com/vercel/vercel-go/blob`](/blob/README.md) stores and retrieves objects with Vercel Blob
 - [`github.com/vercel/vercel-go/functions`](/functions/README.md) reads deployment metadata and request headers
+- [`github.com/vercel/vercel-go/schedules`](/schedules/README.md) reads Vercel Schedules firings inside a schedule command
+
+## Read a schedule firing
+
+A schedule command runs once per firing. `MetadataFromEnv` reads the firing
+from the `VERCEL_SCHEDULE_*` environment variables:
+
+```go
+metadata, err := schedules.MetadataFromEnv()
+if err != nil {
+	log.Fatal(err)
+}
+log.Printf("Running %s, scheduled at %s", metadata.Name, metadata.ScheduledAt)
+```
+
+Run by hand, it returns `ErrNotScheduleInvocation`. See the
+[schedules package guide](schedules/README.md) for the variables it reads.
 
 ## Develop
 

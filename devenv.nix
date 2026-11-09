@@ -5,7 +5,7 @@
 
   enterTest = ''
     set -eu
-    unformatted=$(gofmt -l blob functions)
+    unformatted=$(gofmt -l blob functions schedules)
     if [ -n "$unformatted" ]; then
       printf 'Run gofmt on:\n%s\n' "$unformatted"
       exit 1
