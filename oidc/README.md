@@ -20,7 +20,7 @@ import "github.com/vercel/vercel-go/oidc"
 ## Get the token
 
 ```go
-token, err := oidc.GetToken(ctx, nil)
+token, err := oidc.GetToken(ctx)
 if err != nil {
 	return err
 }
@@ -42,7 +42,7 @@ Vercel replaces the token in the file before it expires. Call `GetToken` each ti
 A Function receives its token in the `x-vercel-oidc-token` header of each request, and neither variable is set. Read the header there:
 
 ```go
-token, err := oidc.GetToken(r.Context(), nil)
+token, err := oidc.GetToken(r.Context())
 if errors.Is(err, oidc.ErrNoToken) {
 	token = r.Header.Get("X-Vercel-Oidc-Token")
 }

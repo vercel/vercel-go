@@ -40,7 +40,7 @@ func TestGetTokenReadsTheFileOnEveryCall(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", path)
 	t.Setenv("VERCEL_OIDC_TOKEN", "stale")
 
-	got, err := oidc.GetToken(context.Background(), nil)
+	got, err := oidc.GetToken(context.Background())
 	if err != nil || got != first {
 		t.Fatalf("GetToken() = %q, %v; want %q", got, err, first)
 	}
@@ -53,7 +53,7 @@ func TestGetTokenReadsTheFileOnEveryCall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err = oidc.GetToken(context.Background(), &oidc.GetTokenOptions{})
+	got, err = oidc.GetToken(context.Background())
 	if err != nil || got != second {
 		t.Fatalf("GetToken() after rotation = %q, %v; want %q", got, err, second)
 	}
@@ -64,7 +64,7 @@ func TestGetTokenFallsBackToTheEnvironmentToken(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", "")
 	t.Setenv("VERCEL_OIDC_TOKEN", want)
 
-	got, err := oidc.GetToken(context.Background(), nil)
+	got, err := oidc.GetToken(context.Background())
 	if err != nil || got != want {
 		t.Fatalf("GetToken() = %q, %v; want %q", got, err, want)
 	}
@@ -74,7 +74,7 @@ func TestGetTokenWithoutAToken(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", "")
 	t.Setenv("VERCEL_OIDC_TOKEN", "")
 
-	_, err := oidc.GetToken(context.Background(), nil)
+	_, err := oidc.GetToken(context.Background())
 	if !errors.Is(err, oidc.ErrNoToken) {
 		t.Fatalf("GetToken() error = %v; want ErrNoToken", err)
 	}
@@ -85,7 +85,7 @@ func TestGetTokenDoesNotFallBackWhenTheFileIsMissing(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("VERCEL_OIDC_TOKEN", jwt(time.Now().Add(time.Hour)))
 
-	_, err := oidc.GetToken(context.Background(), nil)
+	_, err := oidc.GetToken(context.Background())
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("GetToken() error = %v; want fs.ErrNotExist", err)
 	}
@@ -105,7 +105,7 @@ func TestGetTokenRejectsUnusableTokens(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("VERCEL_OIDC_TOKEN_FILE", writeTokenFile(t, test.content))
 
-			got, err := oidc.GetToken(context.Background(), nil)
+			got, err := oidc.GetToken(context.Background())
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("GetToken() = %q, %v; want an error containing %q", got, err, test.want)
 			}

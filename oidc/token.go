@@ -19,15 +19,12 @@ const (
 // ErrNoToken reports that neither VERCEL_OIDC_TOKEN_FILE nor VERCEL_OIDC_TOKEN is set
 var ErrNoToken = errors.New("oidc: no Vercel OIDC token: " + tokenFileEnvironment + " and " + tokenEnvironment + " are not set")
 
-// GetTokenOptions configures GetToken
-type GetTokenOptions struct{}
-
 // GetToken returns the Vercel OIDC token of the running workload
 //
 // It reads the file VERCEL_OIDC_TOKEN_FILE names when that variable is set, and VERCEL_OIDC_TOKEN otherwise. The file is read on every call, because the platform replaces the token in place. When the variable is set and the file can't be read, GetToken returns the error instead of falling back to VERCEL_OIDC_TOKEN
 //
 // GetToken returns ErrNoToken when neither variable is set, and an error when the token has expired
-func GetToken(_ context.Context, _ *GetTokenOptions) (string, error) {
+func GetToken(_ context.Context) (string, error) {
 	token, source, err := readToken()
 	if err != nil {
 		return "", err

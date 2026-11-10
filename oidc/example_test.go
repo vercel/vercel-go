@@ -20,7 +20,7 @@ func ExampleGetToken() {
 		panic(err)
 	}
 
-	token, err := oidc.GetToken(context.Background(), nil)
+	token, err := oidc.GetToken(context.Background())
 	if err != nil {
 		panic(err)
 	}
