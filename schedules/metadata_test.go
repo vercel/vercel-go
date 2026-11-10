@@ -1,16 +1,16 @@
 package schedules_test
 
 import (
-	"errors"
 	"maps"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/vercel/vercel-go/schedules"
 )
 
-var firingEnv = map[string]string{
+var runEnv = map[string]string{
 	"VERCEL_SCHEDULE_ID":           "schedule-id",
 	"VERCEL_SCHEDULE_EXECUTION_ID": "execution-id",
 	"VERCEL_SCHEDULE_NAME":         "nightly",
@@ -20,7 +20,7 @@ var firingEnv = map[string]string{
 	"VERCEL_SCHEDULE_EXPRESSION":   "0 12 * * *",
 }
 
-var firing = schedules.Metadata{
+var run = schedules.Metadata{
 	ScheduleID:  "schedule-id",
 	ExecutionID: "execution-id",
 	Name:        "nightly",
@@ -31,49 +31,30 @@ var firing = schedules.Metadata{
 }
 
 func withEnv(overrides map[string]string) map[string]string {
-	env := maps.Clone(firingEnv)
+	env := maps.Clone(runEnv)
 	maps.Copy(env, overrides)
 	return env
 }
 
 func TestMetadataFromEnvReadsTheProcessEnvironment(t *testing.T) {
-	for name, value := range firingEnv {
+	for name, value := range runEnv {
 		t.Setenv(name, value)
 	}
 
 	got, err := schedules.MetadataFromEnv()
-	if err != nil {
-		t.Fatalf("MetadataFromEnv() error = %v", err)
-	}
-	// ScheduledAt is normalized to UTC, so == also compares its location.
-	if got != firing {
-		t.Fatalf("MetadataFromEnv() = %+v; want %+v", got, firing)
-	}
+	require.NoError(t, err)
+	require.Equal(t, run, got)
 }
 
-func TestMetadataFromConvertsScheduledAtToUTC(t *testing.T) {
-	got, err := schedules.MetadataFrom(withEnv(map[string]string{
-		"VERCEL_SCHEDULE_SCHEDULED_AT": "2026-09-02T14:00:00+02:00",
-	}))
-	if err != nil {
-		t.Fatalf("MetadataFrom() error = %v", err)
-	}
-	if got != firing {
-		t.Fatalf("MetadataFrom() = %+v; want %+v", got, firing)
-	}
-}
-
-func TestClientSettingsAloneAreNotAFiring(t *testing.T) {
-	// Schedule client settings share the prefix and outlive a firing.
+func TestClientSettingsAloneAreNotARun(t *testing.T) {
+	// Schedule client settings share the prefix and outlive a run.
 	_, err := schedules.MetadataFrom(map[string]string{
 		"VERCEL_SCHEDULE_BASE_URL": "https://schedules.test",
 	})
-	if !errors.Is(err, schedules.ErrNotScheduleInvocation) {
-		t.Fatalf("MetadataFrom() error = %v; want ErrNotScheduleInvocation", err)
-	}
+	require.ErrorIs(t, err, schedules.ErrNotScheduledRun)
 }
 
-func TestMetadataFromRejectsAnInvalidFiring(t *testing.T) {
+func TestMetadataFromRejectsAnInvalidRun(t *testing.T) {
 	tests := []struct {
 		name      string
 		overrides map[string]string
@@ -87,15 +68,9 @@ func TestMetadataFromRejectsAnInvalidFiring(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := schedules.MetadataFrom(withEnv(tt.overrides))
-			if err == nil || !strings.Contains(err.Error(), tt.message) {
-				t.Fatalf("MetadataFrom() error = %v; want it to contain %q", err, tt.message)
-			}
-			if errors.Is(err, schedules.ErrNotScheduleInvocation) {
-				t.Fatalf("MetadataFrom() error = %v; want a parse error, not ErrNotScheduleInvocation", err)
-			}
-			if got != (schedules.Metadata{}) {
-				t.Fatalf("MetadataFrom() = %+v; want the zero Metadata on error", got)
-			}
+			require.ErrorContains(t, err, tt.message)
+			require.NotErrorIs(t, err, schedules.ErrNotScheduledRun)
+			require.Zero(t, got)
 		})
 	}
 }

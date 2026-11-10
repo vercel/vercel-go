@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-// executionIDVar is set once per firing, unlike client settings such as
-// VERCEL_SCHEDULE_BASE_URL that a process can inherit without being a firing.
+// executionIDVar is set once per run, unlike client settings such as
+// VERCEL_SCHEDULE_BASE_URL that a process can inherit outside a run.
 const executionIDVar = "VERCEL_SCHEDULE_EXECUTION_ID"
 
-// ErrNotScheduleInvocation is returned when the process was not started by a
-// schedule firing, such as when a schedule command is run by hand.
-var ErrNotScheduleInvocation = errors.New("schedules: not a schedule invocation: " + executionIDVar + " is not set")
+// ErrNotScheduledRun is returned when a schedule did not start the process,
+// such as when a schedule command is run by hand.
+var ErrNotScheduledRun = errors.New("not a scheduled run")
 
 // Source is how a schedule was defined.
 type Source string
@@ -26,18 +26,19 @@ const (
 	SourceDynamic Source = "dynamic"
 )
 
-// Metadata is one firing of a schedule.
+// Metadata describes one run of a schedule.
 type Metadata struct {
 	// ScheduleID identifies the schedule.
 	ScheduleID string
-	// ExecutionID identifies this firing.
+	// ExecutionID identifies this run. It stays the same if the run is
+	// delivered more than once.
 	ExecutionID string
 	// Name is the schedule name, unique within its project and namespace.
 	Name string
 	// Namespace is the namespace the schedule belongs to.
 	Namespace string
-	// ScheduledAt is when the firing was scheduled to run, in UTC. It does not
-	// include jitter, so the firing may start later.
+	// ScheduledAt is when the run was scheduled. It does not include jitter,
+	// so the run can start later.
 	ScheduledAt time.Time
 	// Source is how the schedule was defined.
 	Source Source
@@ -46,18 +47,17 @@ type Metadata struct {
 	Expression string
 }
 
-// MetadataFromEnv reads the current firing from the VERCEL_SCHEDULE_*
+// MetadataFromEnv reads the current run from the VERCEL_SCHEDULE_*
 // environment variables. The platform sets them each time it runs a schedule
 // command.
 //
-// It returns ErrNotScheduleInvocation when VERCEL_SCHEDULE_EXECUTION_ID is
-// unset or empty, and a different error when another variable is missing or
-// invalid.
+// It returns ErrNotScheduledRun when VERCEL_SCHEDULE_EXECUTION_ID is unset or
+// empty, and a different error when another variable is missing or invalid.
 func MetadataFromEnv() (Metadata, error) {
 	return readMetadata(os.Getenv)
 }
 
-// MetadataFrom reads a firing from values without consulting the process
+// MetadataFrom reads a run from values without consulting the process
 // environment. It reports errors the same way as MetadataFromEnv.
 func MetadataFrom(values map[string]string) (Metadata, error) {
 	return readMetadata(func(name string) string { return values[name] })
@@ -66,7 +66,7 @@ func MetadataFrom(values map[string]string) (Metadata, error) {
 func readMetadata(getenv func(string) string) (Metadata, error) {
 	executionID := getenv(executionIDVar)
 	if executionID == "" {
-		return Metadata{}, ErrNotScheduleInvocation
+		return Metadata{}, ErrNotScheduledRun
 	}
 
 	r := envReader{getenv: getenv}
@@ -95,7 +95,7 @@ type envReader struct {
 func (r *envReader) require(name string) string {
 	value := r.getenv(name)
 	if value == "" && r.err == nil {
-		r.err = fmt.Errorf("schedules: %s is not set", name)
+		r.err = fmt.Errorf("%s is not set", name)
 	}
 	return value
 }
@@ -105,11 +105,10 @@ func (r *envReader) timestamp(name string) time.Time {
 	if r.err != nil {
 		return time.Time{}
 	}
-	// RFC 3339 requires an offset, so a local time without one is rejected.
 	value, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		r.err = fmt.Errorf("schedules: invalid %s %q: %w", name, raw, err)
+		r.err = fmt.Errorf("invalid %s %q: %w", name, raw, err)
 		return time.Time{}
 	}
-	return value.UTC()
+	return value
 }
