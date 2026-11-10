@@ -16,6 +16,7 @@ func testClient(t *testing.T, handler http.HandlerFunc, opts *ClientOptions) *Cl
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
+	t.Setenv("RUNTIME_CACHE_CONFIG_FILE", "")
 	t.Setenv("RUNTIME_CACHE_ENDPOINT", server.URL+"/v1/suspense-cache/")
 	t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "")

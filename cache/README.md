@@ -8,12 +8,23 @@ go get github.com/vercel/vercel-go/cache
 
 ## Configuration
 
-`NewFromEnv` reads the configuration supplied by your runtime:
+`NewFromEnv` uses `RUNTIME_CACHE_CONFIG_FILE` when set. The runtime publishes a JSON file containing the connection details:
+
+```json
+{
+  "endpoint": "https://cache.example.com/v1/suspense-cache/",
+  "headers": { "Authorization": "Bearer <token>" }
+}
+```
+
+You can create the client at startup, before the file exists. Cache operations become available after the runtime publishes the file with the first request carrying valid credentials. Each operation rereads the file to pick up credential rotation. A missing or invalid file returns an error; the client does not fall back to older credentials or other configuration.
+
+When `RUNTIME_CACHE_CONFIG_FILE` is unset, `NewFromEnv` reads:
 
 - `RUNTIME_CACHE_ENDPOINT`: the Runtime Cache endpoint URL.
 - `RUNTIME_CACHE_HEADERS`: a JSON object of HTTP headers. Use an empty object (`{}`) when the platform supplies authentication on outbound requests; otherwise use the headers supplied for your endpoint.
 
-Runtime Cache must be enabled and configured for your runtime. Installing this package does not enable it for an existing deployment; Functions and Daemons have separate availability. Missing or invalid configuration returns an error. For local development, provide the endpoint and headers of a compatible cache server.
+Missing or invalid environment configuration returns an error at construction. For local development, provide the endpoint and headers of a compatible cache server.
 
 ## Read and write
 
@@ -70,4 +81,4 @@ Use `errors.Is(err, cache.ErrNotFound)` for cache misses and `errors.As` with `*
 
 The default request timeout is 500 milliseconds, including response-body reads. Set `ClientOptions.Timeout` to override it, or set `RUNTIME_CACHE_TIMEOUT` to a positive integer in milliseconds. A caller's earlier context deadline still applies.
 
-Clients capture configuration at construction and can be shared by goroutines. Create a new client if the runtime configuration changes.
+Clients can be shared by goroutines. The file path or static environment configuration is captured at construction; create a new client to change those settings. File contents are refreshed automatically on each operation.
