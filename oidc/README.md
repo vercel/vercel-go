@@ -1,6 +1,7 @@
 # Vercel OIDC for Go
 
 `github.com/vercel/vercel-go/oidc` returns the [Vercel OIDC token](https://vercel.com/docs/oidc) of the running workload.  
+Send it to AWS, Google Cloud, Azure, or your own API to authenticate without storing a long-lived secret.  
 It's the Go counterpart of `getVercelOidcToken` in the JavaScript [`@vercel/oidc`](https://vercel.com/docs/oidc/reference) package.
 
 See the [reference on pkg.go.dev](https://pkg.go.dev/github.com/vercel/vercel-go/oidc) for the full API documentation.
@@ -30,7 +31,7 @@ req.Header.Set("Authorization", "Bearer "+token)
 
 `GetToken` needs no request and no configuration. It reads the token from:
 
-1. The file `VERCEL_OIDC_TOKEN_FILE` names, when that variable is set
+1. The file `VERCEL_OIDC_TOKEN_FILE` points at, when that variable is set
 2. `VERCEL_OIDC_TOKEN` otherwise
 
 Vercel sets `VERCEL_OIDC_TOKEN_FILE` in a daemon, and `VERCEL_OIDC_TOKEN` in a build. `vercel env pull` writes `VERCEL_OIDC_TOKEN` for local development.
@@ -39,12 +40,17 @@ Vercel replaces the token in the file before it expires. Call `GetToken` each ti
 
 ## In a Vercel Function
 
-A Function receives its token in the `x-vercel-oidc-token` header of each request, and neither variable is set. Read the header there:
+A Function receives its token in the `x-vercel-oidc-token` header of each request, and neither variable is set. Read the header first, and call `GetToken` when there is none, as in local development:
 
 ```go
-token, err := oidc.GetToken(r.Context(), nil)
-if errors.Is(err, oidc.ErrNoToken) {
-	token = r.Header.Get("X-Vercel-Oidc-Token")
+token := r.Header.Get("X-Vercel-Oidc-Token")
+if token == "" {
+	var err error
+	token, err = oidc.GetToken(r.Context(), nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 }
 ```
 

@@ -3,14 +3,15 @@ package oidc_test
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/vercel/vercel-go/oidc"
 )
@@ -25,11 +26,7 @@ func writeTokenFile(t *testing.T, content string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), "token")
-
-	err := os.WriteFile(path, []byte(content), 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 
 	return path
 }
@@ -41,22 +38,16 @@ func TestGetTokenReadsTheFileOnEveryCall(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN", "stale")
 
 	got, err := oidc.GetToken(context.Background(), nil)
-	if err != nil || got != first {
-		t.Fatalf("GetToken() = %q, %v; want %q", got, err, first)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, first, got)
 
 	// The platform replaces the token in place
 	second := jwt(time.Now().Add(2 * time.Hour))
-
-	err = os.WriteFile(path, []byte(second), 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(second), 0o600))
 
 	got, err = oidc.GetToken(context.Background(), &oidc.GetTokenOptions{})
-	if err != nil || got != second {
-		t.Fatalf("GetToken() after rotation = %q, %v; want %q", got, err, second)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, second, got)
 }
 
 func TestGetTokenFallsBackToTheEnvironmentToken(t *testing.T) {
@@ -65,9 +56,8 @@ func TestGetTokenFallsBackToTheEnvironmentToken(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN", want)
 
 	got, err := oidc.GetToken(context.Background(), nil)
-	if err != nil || got != want {
-		t.Fatalf("GetToken() = %q, %v; want %q", got, err, want)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 func TestGetTokenWithoutAToken(t *testing.T) {
@@ -75,9 +65,7 @@ func TestGetTokenWithoutAToken(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN", "")
 
 	_, err := oidc.GetToken(context.Background(), nil)
-	if !errors.Is(err, oidc.ErrNoToken) {
-		t.Fatalf("GetToken() error = %v; want ErrNoToken", err)
-	}
+	require.ErrorIs(t, err, oidc.ErrNoToken)
 }
 
 // A function has no file until the platform writes its first token, and the environment token must not stand in for it
@@ -86,9 +74,7 @@ func TestGetTokenDoesNotFallBackWhenTheFileIsMissing(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN", jwt(time.Now().Add(time.Hour)))
 
 	_, err := oidc.GetToken(context.Background(), nil)
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("GetToken() error = %v; want fs.ErrNotExist", err)
-	}
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestGetTokenRejectsUnusableTokens(t *testing.T) {
@@ -105,10 +91,8 @@ func TestGetTokenRejectsUnusableTokens(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("VERCEL_OIDC_TOKEN_FILE", writeTokenFile(t, test.content))
 
-			got, err := oidc.GetToken(context.Background(), nil)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("GetToken() = %q, %v; want an error containing %q", got, err, test.want)
-			}
+			_, err := oidc.GetToken(context.Background(), nil)
+			require.ErrorContains(t, err, test.want)
 		})
 	}
 }
