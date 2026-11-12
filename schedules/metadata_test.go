@@ -1,7 +1,6 @@
 package schedules_test
 
 import (
-	"maps"
 	"testing"
 	"time"
 
@@ -30,16 +29,15 @@ var run = schedules.Metadata{
 	Expression:  "0 12 * * *",
 }
 
-func withEnv(overrides map[string]string) map[string]string {
-	env := maps.Clone(runEnv)
-	maps.Copy(env, overrides)
-	return env
+func setEnv(t *testing.T, env map[string]string) {
+	t.Helper()
+	for name, value := range env {
+		t.Setenv(name, value)
+	}
 }
 
 func TestMetadataFromEnvReadsTheProcessEnvironment(t *testing.T) {
-	for name, value := range runEnv {
-		t.Setenv(name, value)
-	}
+	setEnv(t, runEnv)
 
 	got, err := schedules.MetadataFromEnv()
 	require.NoError(t, err)
@@ -48,13 +46,14 @@ func TestMetadataFromEnvReadsTheProcessEnvironment(t *testing.T) {
 
 func TestClientSettingsAloneAreNotARun(t *testing.T) {
 	// Schedule client settings share the prefix and outlive a run.
-	_, err := schedules.MetadataFrom(map[string]string{
-		"VERCEL_SCHEDULE_BASE_URL": "https://schedules.test",
-	})
+	t.Setenv("VERCEL_SCHEDULE_EXECUTION_ID", "")
+	t.Setenv("VERCEL_SCHEDULE_BASE_URL", "https://schedules.test")
+
+	_, err := schedules.MetadataFromEnv()
 	require.ErrorIs(t, err, schedules.ErrNotScheduledRun)
 }
 
-func TestMetadataFromRejectsAnInvalidRun(t *testing.T) {
+func TestMetadataFromEnvRejectsAnInvalidRun(t *testing.T) {
 	tests := []struct {
 		name      string
 		overrides map[string]string
@@ -67,7 +66,10 @@ func TestMetadataFromRejectsAnInvalidRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := schedules.MetadataFrom(withEnv(tt.overrides))
+			setEnv(t, runEnv)
+			setEnv(t, tt.overrides)
+
+			got, err := schedules.MetadataFromEnv()
 			require.ErrorContains(t, err, tt.message)
 			require.NotErrorIs(t, err, schedules.ErrNotScheduledRun)
 			require.Zero(t, got)

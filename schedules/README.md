@@ -62,7 +62,7 @@ func main() {
 	}
 
 	log.Printf("Running %s, scheduled at %s", run.Name, run.ScheduledAt)
-	err = reindex(run.ExecutionID)
+	err = reindex(run)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -87,18 +87,14 @@ When you run the command by hand, the variables aren't set, and `MetadataFromEnv
 
 ## Test your code
 
-`MetadataFromEnv` reads the process environment each time you call it, so `t.Setenv` works in tests. `t.Setenv` can't be used in parallel tests, though. For those, pass a `Metadata` to the code under test and build it from a map with `MetadataFrom`:
+`MetadataFromEnv` reads the process environment each time you call it, so `t.Setenv` works in tests.
+
+`t.Setenv` can't be used in parallel tests. For those, have your code take a `Metadata`, and build one in the test:
 
 ```go
-run, err := schedules.MetadataFrom(map[string]string{
-	"VERCEL_SCHEDULE_ID":           "schedule-id",
-	"VERCEL_SCHEDULE_EXECUTION_ID": "execution-id",
-	"VERCEL_SCHEDULE_NAME":         "reindex",
-	"VERCEL_SCHEDULE_NAMESPACE":    "default",
-	"VERCEL_SCHEDULE_SCHEDULED_AT": "2026-09-02T03:00:00.000Z",
-	"VERCEL_SCHEDULE_SOURCE":       "static",
-	"VERCEL_SCHEDULE_EXPRESSION":   "0 3 * * *",
+err := reindex(schedules.Metadata{
+	ExecutionID: "execution-id",
+	Name:        "reindex",
+	ScheduledAt: time.Date(2026, 9, 2, 3, 0, 0, 0, time.UTC),
 })
 ```
-
-`MetadataFrom` requires the same variables as `MetadataFromEnv`.

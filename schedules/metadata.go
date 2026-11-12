@@ -54,22 +54,12 @@ type Metadata struct {
 // It returns ErrNotScheduledRun when VERCEL_SCHEDULE_EXECUTION_ID is unset or
 // empty, and a different error when another variable is missing or invalid.
 func MetadataFromEnv() (Metadata, error) {
-	return readMetadata(os.Getenv)
-}
-
-// MetadataFrom reads a run from values without consulting the process
-// environment. It reports errors the same way as MetadataFromEnv.
-func MetadataFrom(values map[string]string) (Metadata, error) {
-	return readMetadata(func(name string) string { return values[name] })
-}
-
-func readMetadata(getenv func(string) string) (Metadata, error) {
-	executionID := getenv(executionIDVar)
+	executionID := os.Getenv(executionIDVar)
 	if executionID == "" {
 		return Metadata{}, ErrNotScheduledRun
 	}
 
-	r := envReader{getenv: getenv}
+	var r envReader
 	metadata := Metadata{
 		ScheduleID:  r.require("VERCEL_SCHEDULE_ID"),
 		ExecutionID: executionID,
@@ -85,15 +75,14 @@ func readMetadata(getenv func(string) string) (Metadata, error) {
 	return metadata, nil
 }
 
-// envReader keeps the first error, so readMetadata can check once after
+// envReader keeps the first error, so MetadataFromEnv can check once after
 // reading every variable.
 type envReader struct {
-	getenv func(string) string
-	err    error
+	err error
 }
 
 func (r *envReader) require(name string) string {
-	value := r.getenv(name)
+	value := os.Getenv(name)
 	if value == "" && r.err == nil {
 		r.err = fmt.Errorf("%s is not set", name)
 	}
