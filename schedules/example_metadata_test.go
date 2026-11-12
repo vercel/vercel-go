@@ -1,3 +1,4 @@
+//nolint:testableexamples // Running this example requires a schedule to start the process
 package schedules_test
 
 import (
@@ -13,8 +14,6 @@ func reindex(_ schedules.Metadata) error {
 
 // A schedule command reads its run, then does the work. Exiting with a
 // non-zero status, as log.Fatal does, marks the run as failed.
-//
-//nolint:testableexamples // Running this example requires a schedule to start the process
 func ExampleMetadataFromEnv() {
 	run, err := schedules.MetadataFromEnv()
 	if errors.Is(err, schedules.ErrNotScheduledRun) {
