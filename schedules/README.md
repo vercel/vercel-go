@@ -9,7 +9,7 @@ go get github.com/vercel/vercel-go/schedules
 
 ## Run a Go program on a schedule
 
-A schedule with a `command` builds an image from the Dockerfile at `entrypoint`, using `root` as the build context. Each time the schedule fires, Vercel runs the command in that image:
+A schedule with `run` builds an image from the Dockerfile at `entrypoint`, using `root` as the build context. Each time the schedule fires, Vercel runs the command in that image:
 
 ```json
 {
@@ -18,7 +18,7 @@ A schedule with a `command` builds an image from the Dockerfile at `entrypoint`,
       "schedule": "0 3 * * *",
       "root": "jobs",
       "entrypoint": "Dockerfile",
-      "command": ["/usr/local/bin/reindex"]
+      "run": ["/usr/local/bin/reindex"]
     }
   }
 }
