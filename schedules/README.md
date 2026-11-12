@@ -1,11 +1,67 @@
 # Vercel Schedules for Go
 
-`github.com/vercel/vercel-go/schedules` reads the details of a [Vercel Schedules](https://vercel.com/docs/schedules) run inside a schedule command: which schedule started it, the run's execution ID, and when it was scheduled.  
+`github.com/vercel/vercel-go/schedules` manages [Vercel Schedules](https://vercel.com/docs/schedules) and reads the details of a run inside a schedule command: which schedule started it, the run's execution ID, and when it was scheduled.  
 It's the Go counterpart of `ScheduleMetadata` in the JavaScript [`@vercel/schedules`](https://vercel.com/docs/schedules/sdk) package.
 
 ```sh
 go get github.com/vercel/vercel-go/schedules
 ```
+
+## Manage schedules
+
+`Client` creates and manages schedules that send each firing to a Vercel Queue
+topic. `New` authenticates with the project's Vercel OIDC token, so it needs no
+configuration:
+
+```go
+client, err := schedules.New(nil)
+if err != nil {
+	log.Fatal(err)
+}
+
+// Every day at 03:00 in Los Angeles
+_, err = client.Create(ctx, "cleanup", schedules.Expression{Cron: "0 3 * * *"}, "scheduled-cleanup", &schedules.CreateOptions{
+	Timezone: "America/Los_Angeles",
+})
+
+// Once, in an hour. A time with seconds rounds up to the next minute.
+_, err = client.Create(ctx, "follow-up", schedules.Expression{At: time.Now().Add(time.Hour)}, "send-report", nil)
+```
+
+`New` reads the token from the file `VERCEL_OIDC_TOKEN_FILE` names, or from
+`VERCEL_OIDC_TOKEN`. Vercel sets one of them in a schedule command, a daemon,
+and a build. Locally, run `vercel env pull` first. Under `vercel dev`, the
+client uses the local Schedules API and its token.
+
+A Vercel Function gets its token with each request instead. Unless
+`VERCEL_OIDC_TOKEN_FILE` is set there, create a client for each request with
+`NewFromRequest`:
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	client, err := schedules.NewFromRequest(r, nil)
+	// ...
+}
+```
+
+`ClientOptions.Token` replaces the OIDC token with a fixed bearer token, which
+is useful in tests.
+
+| Method    | Does                                                    |
+| --------- | ------------------------------------------------------- |
+| `Create`  | Creates a schedule. A taken name fails with `ErrAlreadyExists`. |
+| `Get`     | Returns a schedule. A missing one fails with `ErrNotFound`. |
+| `List`    | Returns one page of schedules.                          |
+| `ListAll` | Iterates every schedule, following the cursor.          |
+| `Update`  | Changes the fields its options set.                     |
+| `Enable`  | Resumes a schedule, optionally only until a time.       |
+| `Disable` | Pauses a schedule.                                      |
+| `Invoke`  | Fires a schedule now.                                   |
+| `Delete`  | Deletes a schedule.                                     |
+
+Every method takes the schedule's namespace in its options, and uses the
+`default` namespace without one. A rejected request returns an `*APIError` with
+the API's error `Code`.
 
 ## Run a Go program on a schedule
 

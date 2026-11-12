@@ -4,7 +4,7 @@ Rules for modules that wrap a Vercel API in a client, taken from the API shape `
 
 ## Constructors
 
-- DO reserve `New` for the automatic constructor: one that finds its credentials wherever the code runs, including Functions, builds, daemons, and local development. Blob has none yet, because a Function's credential arrives with its request.
+- DO reserve `New` for the automatic constructor: one that finds its credentials wherever the code runs, including Functions, builds, daemons, and local development. Blob has none yet, because a Function's credential arrives with its request. `schedules.New` reads the Vercel OIDC token from the environment, which a Function has only where the platform sets `VERCEL_OIDC_TOKEN_FILE`.
 - DO name every other constructor for where its credential comes from: `NewFromRequest`, `NewFromToken`, `NewFromEnv`, `NewFromTokenSource`. Taking an `*http.Request` isn't the automatic experience, so that constructor isn't `New`.
 - DO return `(*Client, error)` and take the options pointer last. Share `ClientOptions`, and give a constructor its own type only when it needs more, as `NewFromTokenSourceOptions` does.
 
@@ -16,6 +16,7 @@ Rules for modules that wrap a Vercel API in a client, taken from the API shape `
 - DO share an options type between variants with the same policy: `Put` and `PutStream` take `PutOptions`, and `CreateClientUploadToken` and `PresignUpload` take `PresignOptions`.
 - DO give a bound helper its options when it is created. `MultipartUploader` takes `MultipartOptions` when created or resumed, and `UploadPart` and `Complete` take none.
 - DO make each field's zero value its default. DO NOT use pointers such as `*bool` for optional values. A field with a third state is an enum whose zero constant defers to the service, like `OverwriteDefault`, and undeclared values are rejected.
+- DO add a `RemoveFoo bool` next to `Foo` when an update can clear a value, since the zero `Foo` leaves it unchanged, and reject both being set. `schedules.UpdateOptions` has `Jitter` and `RemoveJitter`.
 - DO copy the options a client or uploader keeps, including slices, rather than keeping the caller's struct.
 - DO name the field at fault as `FooOptions.Field` in a `*ValidationError`, such as `PutOptions.IfMatch`.
 
