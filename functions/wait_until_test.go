@@ -215,7 +215,6 @@ func TestEndsRequestWhenTheHandlerPanicsWhileWorkIsScheduled(t *testing.T) {
 }
 
 func TestDoesNotMarkResponsesWithoutPlatformSupport(t *testing.T) {
-	silenceLogs(t)
 	var ran bool
 	noSupport := connectIPC(func(string) string { return "" }, dialIPC)
 	handler := newHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

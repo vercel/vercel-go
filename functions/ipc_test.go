@@ -2,7 +2,6 @@ package functions
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -216,7 +215,7 @@ func TestStopsMarkingResponsesAfterAnEndTimesOut(t *testing.T) {
 
 	done := make(chan *httptest.ResponseRecorder)
 	go func() {
-		done <- serve(handler, platformRequest(context.Background(), "/", "inv_1", 1))
+		done <- serve(handler, platformRequest(t.Context(), "/", "inv_1", 1))
 	}()
 	first := receive(t, done)
 	second := serve(handler, platformRequest(t.Context(), "/", "inv_2", 2))

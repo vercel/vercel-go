@@ -1,5 +1,5 @@
 // Package functions provides Vercel deployment metadata, request-header
-// helpers, and background work, matching GetEnv, Geolocation, IPAddress, and
+// helpers, and background work, matching getEnv, geolocation, ipAddress, and
 // waitUntil in the JavaScript @vercel/functions package.
 //
 // Headers are explicit inputs, not ambient request state. WithHeaders carries a
