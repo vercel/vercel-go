@@ -32,7 +32,7 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 	case value := <-ch:
 		return value
 	case <-time.After(frameTimeout):
-		t.Fatal("timed out waiting for the task")
+		t.Fatal("timed out waiting for a value")
 		panic("unreachable")
 	}
 }
@@ -244,6 +244,7 @@ func TestDoesNotMarkRequestsWithoutAnInvocationAndRequestID(t *testing.T) {
 		{name: "request id is not a number", headers: map[string]string{invocationIDHeader: "inv_bad", requestIDHeader: "abc"}},
 		{name: "request id is negative", headers: map[string]string{invocationIDHeader: "inv_bad", requestIDHeader: "-1"}},
 		{name: "request id overflows", headers: map[string]string{invocationIDHeader: "inv_bad", requestIDHeader: "18446744073709551616"}},
+		{name: "request id does not fit 32 bits", headers: map[string]string{invocationIDHeader: "inv_bad", requestIDHeader: "4294967296"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -2,11 +2,14 @@ package functions
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -190,51 +193,38 @@ func TestDoesNotConnectWithoutPlatformSupport(t *testing.T) {
 	}
 }
 
-func TestDoesNotUseAnIPCSocketThatCannotBeDialed(t *testing.T) {
+func TestDoesNotMarkResponsesWhenTheSocketCannotBeDialed(t *testing.T) {
 	silenceLogs(t)
 	env := map[string]string{ipcSupportEnv: "1", ipcPathEnv: "/nonexistent/ipc.sock"}
+	handler := newHandler(http.HandlerFunc(finish), connectIPC(func(key string) string { return env[key] }, dialIPC))
 
-	client := connectIPC(func(key string) string { return env[key] }, dialIPC)
-	if client.usable() {
-		t.Fatal("client is usable after a failed dial")
+	w := serve(handler, platformRequest(t.Context(), "/", "inv_1", 1))
+
+	if got := w.Header().Get(requestEndHeader); got != "" {
+		t.Fatalf("%s = %q; want it unset", requestEndHeader, got)
 	}
 }
 
-func TestStopsBeingUsableAfterAWriteFails(t *testing.T) {
-	silenceLogs(t)
-	ours, theirs := net.Pipe()
-	client := newIPCClient(ours)
-	_ = theirs.Close()
-
-	if !client.usable() {
-		t.Fatal("client is not usable before any write")
-	}
-	client.sendEnd("inv_1", 1)
-	if client.usable() {
-		t.Fatal("client is still usable after a failed write")
-	}
-}
-
-func TestWriteTimesOutOnAStuckSocket(t *testing.T) {
+func TestStopsMarkingResponsesAfterAnEndTimesOut(t *testing.T) {
 	silenceLogs(t)
 	// net.Pipe writes block until the other side reads, which stands in for a full socket buffer
 	ours, theirs := net.Pipe()
 	t.Cleanup(func() { _ = theirs.Close() })
 	client := newIPCClient(ours)
 	client.writeTimeout = 50 * time.Millisecond
+	handler := newHandler(http.HandlerFunc(finish), client)
 
-	done := make(chan struct{})
+	done := make(chan *httptest.ResponseRecorder)
 	go func() {
-		defer close(done)
-		client.sendEnd("inv_1", 1)
+		done <- serve(handler, platformRequest(context.Background(), "/", "inv_1", 1))
 	}()
+	first := receive(t, done)
+	second := serve(handler, platformRequest(t.Context(), "/", "inv_2", 2))
 
-	select {
-	case <-done:
-	case <-time.After(frameTimeout):
-		t.Fatal("sendEnd blocked on a socket nobody reads")
+	if got := first.Header().Get(requestEndHeader); got != "1" {
+		t.Fatalf("first response %s = %q; want 1", requestEndHeader, got)
 	}
-	if client.usable() {
-		t.Fatal("client is still usable after a timed out write")
+	if got := second.Header().Get(requestEndHeader); got != "" {
+		t.Fatalf("second response %s = %q; want it unset after the end timed out", requestEndHeader, got)
 	}
 }

@@ -139,15 +139,16 @@ func handler(w http.ResponseWriter, r *http.Request) {
 - A panic in a task is logged with its stack trace and doesn't stop your server.
 - Pass the context of a request that `Handler` wrapped. Code below your handler can take it as an argument, like any context.
 
-Vercel still stops the invocation at its maximum duration, whether or not your tasks are done. `Deadline` reports that time, and the task's context expires then, so work that checks `ctx` can stop cleanly:
+Vercel still stops the invocation at its maximum duration, whether or not your tasks are done. `Deadline` reports that time, and the task's context expires then. A task that is still running at the deadline is cut off, so leave yourself a margin for long work:
 
 ```go
-if deadline, ok := functions.Deadline(ctx); ok {
-	log.Printf("about %s left", time.Until(deadline).Round(time.Second))
+if deadline, ok := functions.Deadline(ctx); ok && time.Until(deadline) < time.Minute {
+	log.Print("skipping the sync, less than a minute left")
+	return
 }
 ```
 
-`Handler` also removes the internal headers it reads, which identify the invocation and its deadline, so your handlers don't see them. It doesn't change any other header or the request's context cancellation, and it passes the `http.ResponseWriter` through as is.
+`Handler` also removes the internal headers it reads, which identify the invocation and its deadline, so your handlers don't see them. It doesn't change any other request header or the request's context cancellation, and it passes the `http.ResponseWriter` through as is. On Vercel, it adds an internal response header that Vercel removes before the response reaches the client.
 
 In local development, and anywhere else Vercel isn't keeping invocations active, `Handler` and `WaitUntil` still work: tasks run in goroutines and nothing waits for them. `Deadline` reports false without a deadline from Vercel. Calling `WaitUntil` with a plain context, or after the invocation has ended, behaves the same way. A nil task does nothing.
 

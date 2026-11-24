@@ -16,8 +16,10 @@ const (
 	ipcSupportEnv = "VERCEL_IPC_REQUEST_END"
 	ipcPathEnv    = "VERCEL_IPC_PATH"
 
-	ipcDialTimeout  = 5 * time.Second
-	ipcWriteTimeout = 5 * time.Second
+	ipcDialTimeout = 5 * time.Second
+	// An end message is about 100 bytes, so a write that takes longer than this
+	// means the platform stopped reading. The handler goroutine waits for it.
+	ipcWriteTimeout = time.Second
 )
 
 // processIPC connects to the platform once per process, because the platform

@@ -28,13 +28,17 @@ type (
 //
 // Handler removes the internal request headers it reads, which carry the
 // invocation, the request, and its deadline, before calling next. It leaves
-// every other header and the request context's cancellation alone, and it does
-// not wrap the http.ResponseWriter.
+// every other request header and the request context's cancellation alone, and
+// it does not wrap the http.ResponseWriter. When Vercel keeps invocations active,
+// it adds an internal response header that Vercel removes before the response
+// reaches the client.
 //
 // Handler only keeps invocations active when Vercel supports it for your
 // function. Elsewhere, such as in local development, it still stores the
 // invocation's deadline for Deadline when the request has one, and WaitUntil
-// runs tasks without holding anything.
+// runs tasks without holding anything. Like IPAddress and Geolocation, it trusts
+// the deadline header, so only rely on it when clients can't set Vercel's
+// headers.
 //
 // Handler connects to Vercel once per process, so all handlers it returns share
 // the connection. next must not be nil.
@@ -54,7 +58,8 @@ func newHandler(next http.Handler, ipc *ipcClient) http.Handler {
 			ctx = context.WithValue(ctx, deadlineKey{}, parsedDeadline)
 		}
 
-		id, err := strconv.ParseUint(requestID, 10, 64)
+		// The platform identifies requests with 32-bit ids.
+		id, err := strconv.ParseUint(requestID, 10, 32)
 		if ipc.usable() && invocationID != "" && err == nil {
 			scope := &requestScope{ipc: ipc, invocationID: invocationID, requestID: id, pending: 1}
 			ctx = context.WithValue(ctx, scopeKey{}, scope)
@@ -83,12 +88,12 @@ func takeHeader(header http.Header, name string) string {
 // too.
 //
 // task receives a context with ctx's values, such as those WithHeaders stores.
-// It is not canceled when ctx is canceled, which happens when the request ends.
-// It expires at the invocation's Deadline when the request has one, and is
-// canceled when task returns.
+// It is not canceled when ctx is canceled, which happens when the request ends,
+// and it drops any deadline ctx has. It expires at the invocation's Deadline
+// when the request has one, and is canceled when task returns.
 //
-// WaitUntil recovers a panic in task and logs it with a stack trace. A nil task
-// does nothing.
+// WaitUntil recovers a panic in task and logs it with a stack trace through the
+// standard log package. A nil task does nothing.
 //
 // Without Handler, such as in local development, WaitUntil still runs task in a
 // goroutine with the same context, but nothing keeps the process alive. The same
