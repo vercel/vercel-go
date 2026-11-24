@@ -139,7 +139,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 - A panic in a task is logged with its stack trace and doesn't stop your server.
 - Pass the context of a request that `Handler` wrapped. Code below your handler can take it as an argument, like any context.
 
-Vercel still stops the invocation at its maximum duration, whether or not your tasks are done. `Deadline` reports that time, and the task's context expires then. A task that is still running at the deadline is cut off, so leave yourself a margin for long work:
+Vercel still stops the invocation at its maximum duration, whether or not your tasks are done. `Deadline` reports that time. The task's context expires one second earlier, so a task that stops when `ctx` is done still finishes in time. For long work, check how much time is left before you start:
 
 ```go
 if deadline, ok := functions.Deadline(ctx); ok && time.Until(deadline) < time.Minute {
@@ -150,7 +150,7 @@ if deadline, ok := functions.Deadline(ctx); ok && time.Until(deadline) < time.Mi
 
 `Handler` also removes the internal headers it reads, which identify the invocation and its deadline, so your handlers don't see them. It doesn't change any other request header or the request's context cancellation, and it passes the `http.ResponseWriter` through as is. On Vercel, it adds an internal response header that Vercel removes before the response reaches the client.
 
-In local development, and anywhere else Vercel isn't keeping invocations active, `Handler` and `WaitUntil` still work: tasks run in goroutines and nothing waits for them. `Deadline` reports false without a deadline from Vercel. Calling `WaitUntil` with a plain context, or after the invocation has ended, behaves the same way. A nil task does nothing.
+In local development, and anywhere else Vercel isn't keeping invocations active, `Handler` and `WaitUntil` still work: tasks run in goroutines and nothing waits for them. `Deadline` reports false there, even if a request carries Vercel's deadline header, so clients can't set it. Calling `WaitUntil` with a plain context, or after the invocation has ended, behaves the same way. A nil task does nothing.
 
 ## Test your code
 

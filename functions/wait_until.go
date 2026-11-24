@@ -17,6 +17,11 @@ const (
 	requestEndHeader   = "X-Vercel-Internal-Request-End"
 )
 
+// taskDeadlineMargin is how long before the invocation's deadline a task's
+// context expires. Vercel stops waiting at the deadline, so a task that stops
+// when its context expires still has time to report that the request ended.
+const taskDeadlineMargin = time.Second
+
 type (
 	scopeKey    struct{}
 	deadlineKey struct{}
@@ -33,12 +38,10 @@ type (
 // it adds an internal response header that Vercel removes before the response
 // reaches the client.
 //
-// Handler only keeps invocations active when Vercel supports it for your
-// function. Elsewhere, such as in local development, it still stores the
-// invocation's deadline for Deadline when the request has one, and WaitUntil
-// runs tasks without holding anything. Like IPAddress and Geolocation, it trusts
-// the deadline header, so only rely on it when clients can't set Vercel's
-// headers.
+// Handler only keeps invocations active, and only reads the invocation's
+// deadline, when Vercel supports it for your function. Elsewhere, such as in
+// local development, Deadline reports false and WaitUntil runs tasks without
+// holding anything, so a client can't set a deadline by sending the header.
 //
 // Handler connects to Vercel once per process, so all handlers it returns share
 // the connection. next must not be nil.
@@ -53,8 +56,10 @@ func newHandler(next http.Handler, ipc *ipcClient) http.Handler {
 		deadline := takeHeader(r.Header, deadlineHeader)
 
 		ctx := r.Context()
+		// Only Vercel sends the deadline, so trust it only where Vercel
+		// advertises support. Elsewhere a client could cancel every task.
 		parsedDeadline, err := time.Parse(time.RFC3339, deadline)
-		if err == nil {
+		if ipc != nil && err == nil {
 			ctx = context.WithValue(ctx, deadlineKey{}, parsedDeadline)
 		}
 
@@ -89,8 +94,9 @@ func takeHeader(header http.Header, name string) string {
 //
 // task receives a context with ctx's values, such as those WithHeaders stores.
 // It is not canceled when ctx is canceled, which happens when the request ends,
-// and it drops any deadline ctx has. It expires at the invocation's Deadline
-// when the request has one, and is canceled when task returns.
+// and it drops any deadline ctx has. When the request has a Deadline, it
+// expires one second before it, so a task that stops then still ends in time.
+// It is canceled when task returns.
 //
 // WaitUntil recovers a panic in task and logs it with a stack trace through the
 // standard log package. A nil task does nothing.
@@ -111,7 +117,7 @@ func WaitUntil(ctx context.Context, task func(ctx context.Context)) {
 	var taskCtx context.Context
 	var cancel context.CancelFunc
 	if deadline, ok := Deadline(ctx); ok {
-		taskCtx, cancel = context.WithDeadline(base, deadline)
+		taskCtx, cancel = context.WithDeadline(base, deadline.Add(-taskDeadlineMargin))
 	} else {
 		taskCtx, cancel = context.WithCancel(base)
 	}
@@ -133,7 +139,8 @@ func WaitUntil(ctx context.Context, task func(ctx context.Context)) {
 
 // Deadline reports when Vercel will stop the invocation of the request that ctx
 // belongs to, taken from the request's headers by Handler. It reports false
-// when ctx doesn't come from a handler wrapped by Handler, or the request has no
+// when ctx doesn't come from a handler wrapped by Handler, Vercel doesn't
+// support keeping the function's invocations active, or the request has no
 // valid deadline. ctx must not be nil.
 func Deadline(ctx context.Context) (time.Time, bool) {
 	deadline, ok := ctx.Value(deadlineKey{}).(time.Time)

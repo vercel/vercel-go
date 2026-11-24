@@ -77,13 +77,27 @@ func ExampleWaitUntil() {
 }
 
 func ExampleDeadline() {
-	handler := functions.Handler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		deadline, ok := functions.Deadline(r.Context())
-		fmt.Println(deadline.UTC().Format(time.RFC3339), ok)
+	done := make(chan struct{})
+	handler := functions.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		functions.WaitUntil(r.Context(), func(ctx context.Context) {
+			defer close(done)
+			// Skip work that can't finish before Vercel stops the invocation.
+			// Outside Vercel there is no deadline, so the work always runs.
+			if deadline, ok := functions.Deadline(ctx); ok && time.Until(deadline) < time.Minute {
+				fmt.Println("skipping the sync, less than a minute left")
+				return
+			}
+			fmt.Println("syncing")
+		})
+		_, _ = fmt.Fprintln(w, "hello")
 	}))
 
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-	r.Header.Set("X-Vercel-Internal-Deadline", "2099-01-01T00:00:00Z")
-	handler.ServeHTTP(httptest.NewRecorder(), r)
-	// Output: 2099-01-01T00:00:00Z true
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	<-done
+	fmt.Print(w.Body.String())
+	// Output:
+	// syncing
+	// hello
 }

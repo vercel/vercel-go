@@ -78,7 +78,8 @@ func TestHoldsEndUntilScheduledWorkFinishes(t *testing.T) {
 
 	serve(handler, platformRequest(t.Context(), "/work", "inv_work", 1))
 	serve(handler, platformRequest(t.Context(), "/plain", "inv_plain", 2))
-	// A premature end for the first request would be written before the second
+	// A premature end for the first request would be written before the second,
+	// because the handler goroutine writes an end before serve returns
 	if got := platform.next(t); got.invocationID() != "inv_plain" {
 		t.Fatalf("first frame = %+v; want the request without work", got)
 	}
@@ -259,7 +260,8 @@ func TestDoesNotMarkRequestsWithoutAnInvocationAndRequestID(t *testing.T) {
 			if got := w.Header().Get(requestEndHeader); got != "" {
 				t.Fatalf("%s = %q; want it unset", requestEndHeader, got)
 			}
-			// An end for the request above would be written before the next one's
+			// An end for the request above would be written before the next one's,
+			// because the handler goroutine writes an end before serve returns
 			serve(handler, platformRequest(t.Context(), "/", "inv_ok", 1))
 			if got := platform.next(t); got.invocationID() != "inv_ok" {
 				t.Fatalf("first frame = %+v; want only the valid request's end", got)
@@ -358,7 +360,7 @@ func TestTaskContextIsCanceledWhenTheTaskReturns(t *testing.T) {
 	}
 }
 
-func TestTaskContextExpiresAtTheInvocationDeadline(t *testing.T) {
+func TestTaskContextExpiresASecondBeforeTheInvocationDeadline(t *testing.T) {
 	platform := startFakePlatform(t)
 	type result struct {
 		deadline time.Time
@@ -383,8 +385,8 @@ func TestTaskContextExpiresAtTheInvocationDeadline(t *testing.T) {
 
 	want := time.Date(2099, time.January, 1, 0, 30, 0, 250_000_000, time.UTC)
 	got := receive(t, seen)
-	if !got.ok || !got.deadline.Equal(want) {
-		t.Errorf("task context deadline = %v, %v; want %v", got.deadline, got.ok, want)
+	if wantTask := want.Add(-time.Second); !got.ok || !got.deadline.Equal(wantTask) {
+		t.Errorf("task context deadline = %v, %v; want %v", got.deadline, got.ok, wantTask)
 	}
 	if !got.hasValue || !got.reported.Equal(want) {
 		t.Errorf("Deadline(task context) = %v, %v; want %v", got.reported, got.hasValue, want)
@@ -392,7 +394,8 @@ func TestTaskContextExpiresAtTheInvocationDeadline(t *testing.T) {
 	platform.next(t)
 }
 
-func TestReportsTheInvocationDeadlineWithoutPlatformSupport(t *testing.T) {
+func TestReportsTheInvocationDeadlineWithoutChangingTheRequestContext(t *testing.T) {
+	platform := startFakePlatform(t)
 	type result struct {
 		deadline    time.Time
 		ok          bool
@@ -404,8 +407,8 @@ func TestReportsTheInvocationDeadlineWithoutPlatformSupport(t *testing.T) {
 		got.deadline, got.ok = Deadline(r.Context())
 		_, got.ctxDeadline = r.Context().Deadline()
 		seen <- got
-	}), nil)
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	}), platform.client(t))
+	r := platformRequest(t.Context(), "/", "inv_1", 1)
 	r.Header.Set(deadlineHeader, "2099-01-01T00:00:00Z")
 
 	serve(handler, r)
@@ -417,6 +420,31 @@ func TestReportsTheInvocationDeadlineWithoutPlatformSupport(t *testing.T) {
 	}
 	if got.ctxDeadline {
 		t.Error("request context has a deadline; the invocation deadline must not change its cancellation")
+	}
+	platform.next(t)
+}
+
+func TestIgnoresTheDeadlineHeaderWithoutPlatformSupport(t *testing.T) {
+	type result struct {
+		handler bool
+		task    bool
+	}
+	seen := make(chan result, 1)
+	handler := newHandler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var got result
+		_, got.handler = Deadline(r.Context())
+		WaitUntil(r.Context(), func(ctx context.Context) {
+			_, got.task = ctx.Deadline()
+			seen <- got
+		})
+	}), nil)
+	r := platformRequest(t.Context(), "/", "inv_1", 1)
+	r.Header.Set(deadlineHeader, "2000-01-01T00:00:00Z")
+
+	serve(handler, r)
+
+	if got := receive(t, seen); got.handler || got.task {
+		t.Fatalf("deadline in handler = %v, in task context = %v; want neither", got.handler, got.task)
 	}
 }
 
