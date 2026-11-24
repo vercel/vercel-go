@@ -38,7 +38,7 @@ type (
 // it adds an internal response header that Vercel removes before the response
 // reaches the client.
 //
-// Handler only keeps invocations active, and only reads the invocation's
+// Handler only keeps invocations active, and only uses the invocation's
 // deadline, when Vercel supports it for your function. Elsewhere, such as in
 // local development, Deadline reports false and WaitUntil runs tasks without
 // holding anything, so a client can't set a deadline by sending the header.
@@ -95,7 +95,8 @@ func takeHeader(header http.Header, name string) string {
 // task receives a context with ctx's values, such as those WithHeaders stores.
 // It is not canceled when ctx is canceled, which happens when the request ends,
 // and it drops any deadline ctx has. When the request has a Deadline, it
-// expires one second before it, so a task that stops then still ends in time.
+// expires one second before it, so a task that stops then still ends in time. A
+// task scheduled with less than a second left starts with an expired context.
 // It is canceled when task returns.
 //
 // WaitUntil recovers a panic in task and logs it with a stack trace through the
