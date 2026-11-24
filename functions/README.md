@@ -147,7 +147,7 @@ if deadline, ok := functions.Deadline(ctx); ok {
 }
 ```
 
-`Handler` also removes the `X-Vercel-Internal-` headers that Vercel adds to each request, so your handlers don't see them. It doesn't change any other header or the request's context cancellation, and it passes the `http.ResponseWriter` through as is.
+`Handler` also removes the internal headers it reads, which identify the invocation and its deadline, so your handlers don't see them. It doesn't change any other header or the request's context cancellation, and it passes the `http.ResponseWriter` through as is.
 
 In local development, and anywhere else Vercel isn't keeping invocations active, `Handler` and `WaitUntil` still work: tasks run in goroutines and nothing waits for them. `Deadline` reports false without a deadline from Vercel. Calling `WaitUntil` with a plain context, or after the invocation has ended, behaves the same way. A nil task does nothing.
 

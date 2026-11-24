@@ -26,10 +26,10 @@ type (
 // WaitUntil can keep the invocation active after next has responded. Wrap your
 // server's outermost handler with it.
 //
-// Handler removes Vercel's internal request headers, those that start with
-// X-Vercel-Internal-, before calling next. It leaves every other header and the
-// request context's cancellation alone, and it does not wrap the
-// http.ResponseWriter.
+// Handler removes the internal request headers it reads, which carry the
+// invocation, the request, and its deadline, before calling next. It leaves
+// every other header and the request context's cancellation alone, and it does
+// not wrap the http.ResponseWriter.
 //
 // Handler only keeps invocations active when Vercel supports it for your
 // function. Elsewhere, such as in local development, it still stores the
