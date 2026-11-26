@@ -7,14 +7,19 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
 const (
-	ipcSupportEnv = "VERCEL_IPC_REQUEST_END"
-	ipcPathEnv    = "VERCEL_IPC_PATH"
+	// runtimeFeaturesEnv lists, separated by commas, the optional features the
+	// platform supports for this function.
+	runtimeFeaturesEnv = "VERCEL_RUNTIME_FEATURES"
+	requestEndFeature  = "request-end"
+	ipcPathEnv         = "VERCEL_IPC_PATH"
 
 	ipcDialTimeout = 5 * time.Second
 	// An end message is about 100 bytes, so a write that takes longer than this
@@ -48,7 +53,7 @@ type ipcClient struct {
 // connectIPC returns nil unless the platform advertises support for ending
 // requests and gives the socket's path. A failed dial is logged and returns nil.
 func connectIPC(getenv func(string) string, dial ipcDialer) *ipcClient {
-	if getenv(ipcSupportEnv) != "1" {
+	if !slices.Contains(strings.Split(getenv(runtimeFeaturesEnv), ","), requestEndFeature) {
 		return nil
 	}
 	path := getenv(ipcPathEnv)
@@ -106,7 +111,8 @@ func encodeEnd(invocationID string, requestID uint64) ([]byte, error) {
 
 // sendEnd tells the platform that a request has no more work. The first failure
 // is logged and closes the connection, so later requests stop asking the
-// platform to wait for a message that cannot arrive.
+// platform to wait for a message that cannot arrive. The platform shuts the
+// instance down once the connection closes.
 func (c *ipcClient) sendEnd(invocationID string, requestID uint64) {
 	if c.broken.Load() {
 		return

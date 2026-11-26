@@ -153,7 +153,7 @@ func TestEndMessageEscapesNulInInvocationID(t *testing.T) {
 
 func TestConnectsWhenPlatformAdvertisesSupport(t *testing.T) {
 	platform := startFakePlatform(t)
-	env := map[string]string{ipcSupportEnv: "1", ipcPathEnv: platform.path}
+	env := map[string]string{runtimeFeaturesEnv: "request-end", ipcPathEnv: platform.path}
 
 	client := connectIPC(func(key string) string { return env[key] }, dialIPC)
 	if client == nil {
@@ -167,16 +167,27 @@ func TestConnectsWhenPlatformAdvertisesSupport(t *testing.T) {
 	}
 }
 
+func TestConnectsWhenRequestEndIsOneOfSeveralFeatures(t *testing.T) {
+	platform := startFakePlatform(t)
+	env := map[string]string{runtimeFeaturesEnv: "other,request-end", ipcPathEnv: platform.path}
+
+	client := connectIPC(func(key string) string { return env[key] }, dialIPC)
+	if client == nil {
+		t.Fatal("connectIPC returned nil")
+	}
+	t.Cleanup(func() { _ = client.conn.Close() })
+}
+
 func TestDoesNotConnectWithoutPlatformSupport(t *testing.T) {
 	tests := []struct {
 		name string
 		env  map[string]string
 	}{
-		{name: "support flag missing", env: map[string]string{ipcPathEnv: "/tmp/ipc.sock"}},
-		{name: "support flag not enabled", env: map[string]string{ipcSupportEnv: "0", ipcPathEnv: "/tmp/ipc.sock"}},
-		{name: "support flag is not exactly one", env: map[string]string{ipcSupportEnv: "true", ipcPathEnv: "/tmp/ipc.sock"}},
-		{name: "socket path missing", env: map[string]string{ipcSupportEnv: "1"}},
-		{name: "socket path empty", env: map[string]string{ipcSupportEnv: "1", ipcPathEnv: ""}},
+		{name: "features missing", env: map[string]string{ipcPathEnv: "/tmp/ipc.sock"}},
+		{name: "feature not listed", env: map[string]string{runtimeFeaturesEnv: "other", ipcPathEnv: "/tmp/ipc.sock"}},
+		{name: "feature name only partly matches", env: map[string]string{runtimeFeaturesEnv: "request-end-v2", ipcPathEnv: "/tmp/ipc.sock"}},
+		{name: "socket path missing", env: map[string]string{runtimeFeaturesEnv: "request-end"}},
+		{name: "socket path empty", env: map[string]string{runtimeFeaturesEnv: "request-end", ipcPathEnv: ""}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -194,7 +205,7 @@ func TestDoesNotConnectWithoutPlatformSupport(t *testing.T) {
 
 func TestDoesNotMarkResponsesWhenTheSocketCannotBeDialed(t *testing.T) {
 	silenceLogs(t)
-	env := map[string]string{ipcSupportEnv: "1", ipcPathEnv: "/nonexistent/ipc.sock"}
+	env := map[string]string{runtimeFeaturesEnv: "request-end", ipcPathEnv: "/nonexistent/ipc.sock"}
 	handler := newHandler(http.HandlerFunc(finish), connectIPC(func(key string) string { return env[key] }, dialIPC))
 
 	w := serve(handler, platformRequest(t.Context(), "/", "inv_1", 1))
