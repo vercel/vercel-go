@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -621,18 +622,24 @@ func TestRunsWorkScheduledAfterTheRequestEndedWithoutEndingAgain(t *testing.T) {
 func TestConnectsOnlyWhenTheFirstRequestIsServed(t *testing.T) {
 	platform := startFakePlatform(t)
 	env := map[string]string{runtimeFeaturesEnv: "request-end", ipcPathEnv: platform.path}
+	var dialed atomic.Bool
+	dial := func(network, address string) (net.Conn, error) {
+		dialed.Store(true)
+		return dialIPC(network, address)
+	}
+	var client *ipcClient
 	connect := sync.OnceValue(func() *ipcClient {
-		return connectIPC(func(key string) string { return env[key] }, dialIPC)
+		client = connectIPC(func(key string) string { return env[key] }, dial)
+		return client
 	})
 
 	handler := handlerWithIPC(http.HandlerFunc(finish), connect)
-	select {
-	case <-platform.accepted:
+	if dialed.Load() {
 		t.Fatal("connected before serving a request")
-	case <-time.After(50 * time.Millisecond):
 	}
 
 	serve(handler, platformRequest(t.Context(), "/", "inv_1", 1))
+	t.Cleanup(func() { _ = client.conn.Close() })
 	if got := platform.next(t); got.invocationID() != "inv_1" {
 		t.Fatalf("frame = %+v", got)
 	}

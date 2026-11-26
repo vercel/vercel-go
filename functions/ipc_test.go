@@ -34,9 +34,8 @@ func (f frame) requestID() uint64 { return f.Payload.Context.RequestID }
 // fakePlatform listens on a unix socket like Vercel's IPC socket and collects the
 // NUL-delimited frames that a client writes
 type fakePlatform struct {
-	path     string
-	raw      chan []byte
-	accepted chan struct{}
+	path string
+	raw  chan []byte
 }
 
 func startFakePlatform(t *testing.T) *fakePlatform {
@@ -56,7 +55,7 @@ func startFakePlatform(t *testing.T) *fakePlatform {
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 
-	platform := &fakePlatform{path: path, raw: make(chan []byte, 1024), accepted: make(chan struct{})}
+	platform := &fakePlatform{path: path, raw: make(chan []byte, 1024)}
 	go platform.serve(listener)
 
 	return platform
@@ -68,7 +67,6 @@ func (p *fakePlatform) serve(listener net.Listener) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
-	close(p.accepted)
 
 	reader := bufio.NewReader(conn)
 	for {
