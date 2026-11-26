@@ -43,14 +43,21 @@ type (
 // local development, Deadline reports false and WaitUntil runs tasks without
 // holding anything, so a client can't set a deadline by sending the header.
 //
-// Handler connects to Vercel once per process, so all handlers it returns share
-// the connection. next must not be nil.
+// Handler connects to Vercel when it serves its first request, once per
+// process, so all handlers it returns share the connection. Vercel stops the
+// instance when that connection closes, so a process that only builds a
+// handler, such as a migration step, never connects. next must not be nil.
 func Handler(next http.Handler) http.Handler {
-	return newHandler(next, processIPC())
+	return handlerWithIPC(next, processIPC)
 }
 
 func newHandler(next http.Handler, ipc *ipcClient) http.Handler {
+	return handlerWithIPC(next, func() *ipcClient { return ipc })
+}
+
+func handlerWithIPC(next http.Handler, connect func() *ipcClient) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ipc := connect()
 		invocationID := takeHeader(r.Header, invocationIDHeader)
 		requestID := takeHeader(r.Header, requestIDHeader)
 		deadline := takeHeader(r.Header, deadlineHeader)

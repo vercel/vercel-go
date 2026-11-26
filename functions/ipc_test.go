@@ -34,8 +34,9 @@ func (f frame) requestID() uint64 { return f.Payload.Context.RequestID }
 // fakePlatform listens on a unix socket like Vercel's IPC socket and collects the
 // NUL-delimited frames that a client writes
 type fakePlatform struct {
-	path string
-	raw  chan []byte
+	path     string
+	raw      chan []byte
+	accepted chan struct{}
 }
 
 func startFakePlatform(t *testing.T) *fakePlatform {
@@ -55,7 +56,7 @@ func startFakePlatform(t *testing.T) *fakePlatform {
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 
-	platform := &fakePlatform{path: path, raw: make(chan []byte, 1024)}
+	platform := &fakePlatform{path: path, raw: make(chan []byte, 1024), accepted: make(chan struct{})}
 	go platform.serve(listener)
 
 	return platform
@@ -67,6 +68,7 @@ func (p *fakePlatform) serve(listener net.Listener) {
 		return
 	}
 	defer func() { _ = conn.Close() }()
+	close(p.accepted)
 
 	reader := bufio.NewReader(conn)
 	for {
@@ -176,6 +178,11 @@ func TestConnectsWhenRequestEndIsOneOfSeveralFeatures(t *testing.T) {
 		t.Fatal("connectIPC returned nil")
 	}
 	t.Cleanup(func() { _ = client.conn.Close() })
+
+	client.sendEnd("inv_1", 7)
+	if got := platform.next(t); got.invocationID() != "inv_1" || got.requestID() != 7 {
+		t.Fatalf("frame = %+v", got)
+	}
 }
 
 func TestDoesNotConnectWithoutPlatformSupport(t *testing.T) {
@@ -185,6 +192,7 @@ func TestDoesNotConnectWithoutPlatformSupport(t *testing.T) {
 	}{
 		{name: "features missing", env: map[string]string{ipcPathEnv: "/tmp/ipc.sock"}},
 		{name: "feature not listed", env: map[string]string{runtimeFeaturesEnv: "other", ipcPathEnv: "/tmp/ipc.sock"}},
+		{name: "feature name has surrounding spaces", env: map[string]string{runtimeFeaturesEnv: "request-end ", ipcPathEnv: "/tmp/ipc.sock"}},
 		{name: "feature name only partly matches", env: map[string]string{runtimeFeaturesEnv: "request-end-v2", ipcPathEnv: "/tmp/ipc.sock"}},
 		{name: "socket path missing", env: map[string]string{runtimeFeaturesEnv: "request-end"}},
 		{name: "socket path empty", env: map[string]string{runtimeFeaturesEnv: "request-end", ipcPathEnv: ""}},

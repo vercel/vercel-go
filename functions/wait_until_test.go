@@ -617,3 +617,23 @@ func TestRunsWorkScheduledAfterTheRequestEndedWithoutEndingAgain(t *testing.T) {
 		t.Fatalf("frame = %+v; want the next request's end, not a second end for inv_1", got)
 	}
 }
+
+func TestConnectsOnlyWhenTheFirstRequestIsServed(t *testing.T) {
+	platform := startFakePlatform(t)
+	env := map[string]string{runtimeFeaturesEnv: "request-end", ipcPathEnv: platform.path}
+	connect := sync.OnceValue(func() *ipcClient {
+		return connectIPC(func(key string) string { return env[key] }, dialIPC)
+	})
+
+	handler := handlerWithIPC(http.HandlerFunc(finish), connect)
+	select {
+	case <-platform.accepted:
+		t.Fatal("connected before serving a request")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	serve(handler, platformRequest(t.Context(), "/", "inv_1", 1))
+	if got := platform.next(t); got.invocationID() != "inv_1" {
+		t.Fatalf("frame = %+v", got)
+	}
+}

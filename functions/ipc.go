@@ -123,7 +123,7 @@ func (c *ipcClient) sendEnd(invocationID string, requestID uint64) {
 		err = c.write(message)
 	}
 	if err != nil && c.broken.CompareAndSwap(false, true) {
-		log.Printf("functions: end request %d of invocation %s, later requests will not be kept active: %v", requestID, invocationID, err)
+		log.Printf("functions: end request %d of invocation %s, Vercel will stop this instance: %v", requestID, invocationID, err)
 		_ = c.conn.Close()
 	}
 }
