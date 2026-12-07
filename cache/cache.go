@@ -40,11 +40,11 @@ func (c *Client) Get(ctx context.Context, key string, _ *GetOptions) (GetResult,
 		}
 		body, rErr := io.ReadAll(res.Body)
 		if rErr != nil {
-			return fmt.Errorf("runtime cache get: read body: %w", rErr)
+			return fmt.Errorf("failed to read body: %w", rErr)
 		}
 		rErr = json.Unmarshal(body, &result.Data)
 		if rErr != nil {
-			return fmt.Errorf("runtime cache get: decode JSON: %w", rErr)
+			return fmt.Errorf("failed to decode JSON: %w", rErr)
 		}
 		return nil
 	})
@@ -86,7 +86,7 @@ func (c *Client) Set(ctx context.Context, key string, value any, options *SetOpt
 	}
 	body, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("runtime cache set: encode JSON: %w", err)
+		return fmt.Errorf("failed to encode JSON: %w", err)
 	}
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")
@@ -121,7 +121,7 @@ type ExpireTagOptions struct{}
 // namespaces. Success means acceptance, not completion of global propagation.
 func (c *Client) ExpireTag(ctx context.Context, tags []string, _ *ExpireTagOptions) error {
 	if len(tags) == 0 {
-		return newValidationError("tags", "at least one tag is required")
+		return newValidationError("tags", "must contain at least one tag")
 	}
 	err := validateTags(tags, "tags")
 	if err != nil {

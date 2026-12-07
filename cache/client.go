@@ -49,15 +49,19 @@ type Client struct {
 }
 
 // ErrNotFound reports a missing or non-fresh cache entry.
-var ErrNotFound = errors.New("runtime cache: entry not found")
+var ErrNotFound = errors.New("runtime cache entry not found")
 
 // ValidationError identifies invalid configuration or operation input.
 type ValidationError struct {
+	// Parameter names the environment variable, argument, or options field at
+	// fault, such as "RUNTIME_CACHE_ENDPOINT", "key", or "SetOptions.Tags".
 	Parameter string
-	Message   string
+	// Message describes the problem and already names Parameter.
+	Message string
 }
 
-func (e *ValidationError) Error() string { return "runtime cache: " + e.Parameter + ": " + e.Message }
+// Error returns the message, which names the parameter at fault.
+func (e *ValidationError) Error() string { return e.Message }
 
 // APIError reports an unexpected HTTP status. Response bodies and credentials
 // are deliberately excluded.
@@ -67,12 +71,13 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("runtime cache %s: HTTP %d", e.Operation, e.StatusCode)
+	return fmt.Sprintf("unexpected HTTP status %d for operation %q", e.StatusCode, e.Operation)
 }
 
-// newValidationError reports input or configuration rejected before a request is sent.
-func newValidationError(parameter, message string) *ValidationError {
-	return &ValidationError{Parameter: parameter, Message: message}
+// newValidationError reports input or configuration rejected before a request
+// is sent. problem completes a sentence that starts with parameter.
+func newValidationError(parameter, problem string) *ValidationError {
+	return &ValidationError{Parameter: parameter, Message: parameter + " " + problem}
 }
 
 // NewFromEnv reads RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS once.
@@ -81,7 +86,7 @@ func newValidationError(parameter, message string) *ValidationError {
 // There is no process-local fallback and no sc-* request-header support.
 func NewFromEnv(options *ClientOptions) (*Client, error) {
 	if os.Getenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE") == "true" {
-		return nil, newValidationError("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "HTTP cache is disabled")
+		return nil, newValidationError("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "is true, which disables Runtime Cache")
 	}
 	endpoint := os.Getenv("RUNTIME_CACHE_ENDPOINT")
 	u, err := url.Parse(endpoint)
@@ -89,7 +94,7 @@ func NewFromEnv(options *ClientOptions) (*Client, error) {
 		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must be an absolute HTTP(S) URL")
 	}
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
-		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must not contain user info, query, or fragment")
+		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must not contain user info, a query, or a fragment")
 	}
 	// Decode values separately: encoding/json accepts null into a string, but
 	// runtime headers must contain actual strings.
@@ -119,7 +124,7 @@ func NewFromEnv(options *ClientOptions) (*Client, error) {
 		if rawTimeout := os.Getenv("RUNTIME_CACHE_TIMEOUT"); rawTimeout != "" {
 			ms, err := strconv.ParseInt(rawTimeout, 10, 64)
 			if err != nil || ms <= 0 || ms > int64((1<<63-1)/time.Millisecond) {
-				return nil, newValidationError("RUNTIME_CACHE_TIMEOUT", "must be positive integer milliseconds within time.Duration range")
+				return nil, newValidationError("RUNTIME_CACHE_TIMEOUT", "must be a positive integer number of milliseconds within the time.Duration range")
 			}
 			opts.Timeout = time.Duration(ms) * time.Millisecond
 		}
@@ -198,7 +203,7 @@ func (c *Client) itemURL(key string) (string, error) {
 		wire = c.namespace + c.separator + wire
 	}
 	if !utf8.ValidString(wire) || wire == "" || wire == "." || wire == ".." || reservedItemKey(wire) {
-		return "", newValidationError("key", "transformed key is invalid or reserved")
+		return "", newValidationError("key", "is invalid or reserved after namespacing and hashing")
 	}
 	return c.endpoint + url.PathEscape(wire), nil
 }
@@ -220,7 +225,7 @@ func (c *Client) request(parentCtx context.Context, operation, method, target st
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("runtime cache %s: %w", operation, err)
+		return fmt.Errorf("error creating request for operation %q: %w", operation, err)
 	}
 	req.Header = c.headers.Clone()
 	for key, values := range headers {
@@ -234,7 +239,7 @@ func (c *Client) request(parentCtx context.Context, operation, method, target st
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		return fmt.Errorf("runtime cache %s: %w", operation, err)
+		return fmt.Errorf("request for operation %q failed: %w", operation, err)
 	}
 	defer res.Body.Close() //nolint:errcheck
 	if handle == nil {

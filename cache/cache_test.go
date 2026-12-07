@@ -139,7 +139,7 @@ func TestConfiguration(t *testing.T) {
 			t.Setenv(tc.field, tc.value)
 			_, err := NewFromEnv(nil)
 			var validation *ValidationError
-			if !errors.As(err, &validation) || validation.Parameter != tc.field {
+			if !errors.As(err, &validation) || validation.Parameter != tc.field || !strings.HasPrefix(err.Error(), tc.field+" ") {
 				t.Fatalf("error = %v", err)
 			}
 		})
