@@ -144,9 +144,13 @@ func NewFromEnv(options *ClientOptions) (*Client, error) {
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
-		endpoint: strings.TrimRight(endpoint, "/") + "/", headers: headers,
-		namespace: opts.Namespace, separator: opts.NamespaceSeparator, hash: opts.KeyHashFunction,
-		timeout: opts.Timeout, httpClient: client,
+		endpoint:   strings.TrimRight(endpoint, "/") + "/",
+		headers:    headers,
+		namespace:  opts.Namespace,
+		separator:  opts.NamespaceSeparator,
+		hash:       opts.KeyHashFunction,
+		timeout:    opts.Timeout,
+		httpClient: client,
 	}, nil
 }
 
