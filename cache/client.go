@@ -206,8 +206,8 @@ func reservedItemKey(key string) bool {
 }
 
 // request keeps the timeout active while the response body is consumed.
-func (c *Client) request(ctx context.Context, operation, method, target string, headers http.Header, body string, handle func(*http.Response) error) error {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func (c *Client) request(parentCtx context.Context, operation, method, target string, headers http.Header, body string, handle func(*http.Response) error) error {
+	ctx, cancel := context.WithTimeout(parentCtx, c.timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	if err != nil {
