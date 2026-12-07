@@ -215,6 +215,28 @@ func TestRedirectAndOptionsCopy(t *testing.T) {
 	}
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDefaultHTTPClient(t *testing.T) {
+	original := *http.DefaultClient
+	t.Cleanup(func() { *http.DefaultClient = original })
+	var used bool
+	http.DefaultClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		used = true
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+	})
+	client := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("bypassed http.DefaultClient") }, nil)
+	if http.DefaultClient.CheckRedirect != nil {
+		t.Fatal("mutated http.DefaultClient")
+	}
+	err := client.Delete(t.Context(), "key", nil)
+	if err != nil || !used {
+		t.Fatalf("delete: %v, used http.DefaultClient: %v", err, used)
+	}
+}
+
 func TestConcurrentUseAndEnvironmentSnapshot(t *testing.T) {
 	client := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Vercel-Cache-State", "fresh")

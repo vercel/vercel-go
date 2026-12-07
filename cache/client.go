@@ -30,8 +30,9 @@ type ClientOptions struct {
 	// Timeout covers each request including reading its body. Zero uses
 	// RUNTIME_CACHE_TIMEOUT (milliseconds), or 500 milliseconds when unset.
 	Timeout time.Duration
-	// HTTPClient is copied. Redirects are disabled to keep runtime headers on
-	// their configured endpoint. Its transport must support concurrent use.
+	// HTTPClient defaults to http.DefaultClient. Either is copied at
+	// construction. Redirects are disabled to keep runtime headers on their
+	// configured endpoint. Its transport must support concurrent use.
 	HTTPClient *http.Client
 }
 
@@ -138,10 +139,14 @@ func NewFromEnv(options *ClientOptions) (*Client, error) {
 	if opts.KeyHashFunction == nil {
 		opts.KeyHashFunction = defaultKeyHash
 	}
-	client := &http.Client{}
-	if opts.HTTPClient != nil {
-		*client = *opts.HTTPClient
+	// Copy the client so that disabling redirects never mutates the caller's
+	// client or http.DefaultClient.
+	base := opts.HTTPClient
+	if base == nil {
+		base = http.DefaultClient
 	}
+	client := new(http.Client)
+	*client = *base
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
 		endpoint:   strings.TrimRight(endpoint, "/") + "/",
