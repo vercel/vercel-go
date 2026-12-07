@@ -5,6 +5,8 @@ package cache
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -24,8 +25,8 @@ type ClientOptions struct {
 	Namespace string
 	// NamespaceSeparator defaults to "$".
 	NamespaceSeparator string
-	// KeyHashFunction defaults to the JavaScript SDK's djb2 XOR hash over UTF-16.
-	// A custom function must be safe for concurrent use.
+	// KeyHashFunction defaults to the lowercase hex SHA-256 of the key's UTF-8
+	// bytes. A custom function must be safe for concurrent use.
 	KeyHashFunction func(string) string
 	// Timeout covers each request including reading its body. Zero uses
 	// RUNTIME_CACHE_TIMEOUT (milliseconds), or 500 milliseconds when unset.
@@ -186,12 +187,11 @@ func validHeaderValue(s string) bool {
 	return true
 }
 
+// defaultKeyHash returns the lowercase hex SHA-256 of the key's UTF-8 bytes.
+// Callers reject invalid UTF-8 first, so no U+FFFD replacement is needed.
 func defaultKeyHash(key string) string {
-	hash := uint32(5381)
-	for _, unit := range utf16.Encode([]rune(key)) {
-		hash = hash*33 ^ uint32(unit)
-	}
-	return strconv.FormatUint(uint64(hash), 16)
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
 }
 
 func (c *Client) itemURL(key string) (string, error) {

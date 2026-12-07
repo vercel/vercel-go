@@ -63,8 +63,9 @@ func TestReservedKeysAfterTransformation(t *testing.T) {
 }
 
 func TestWireKeyConformance(t *testing.T) {
-	// Language-neutral vectors generated with JS charCodeAt (UTF-16 units).
-	// In particular, supplementary Unicode must not be hashed as code points.
+	// Language-neutral vectors: hex SHA-256 over UTF-8, generated with Python
+	// hashlib and checked against the @vercel/functions digests listed in
+	// vercel/vercel-py#569.
 	data, err := os.ReadFile("testdata/wire-keys.json")
 	require.NoError(t, err)
 	var vectors []struct {

@@ -60,7 +60,9 @@ err = client.ExpireTag(ctx, []string{"catalog", "inventory"}, nil)
 
 Tag expiration success means the server accepted the request, not that global propagation has completed. Tags cannot be empty, contain commas or control characters, or have surrounding whitespace. Service limits and eviction policy still apply: Runtime Cache is not durable storage.
 
-## Namespaces
+## Keys and namespaces
+
+Keys are stored as the hex SHA-256 of their UTF-8 bytes, prefixed by the namespace and separator when a namespace is set. To share entries with another client, use the same namespace, separator, and hash. Set `ClientOptions.KeyHashFunction` to use a different hash.
 
 Use `ClientOptions.Namespace` to prefix keys used by different parts of your application. This is a naming convention, not an access-control boundary. Tags are shared across namespaces, so expiring a tag can affect entries in multiple namespaces.
 

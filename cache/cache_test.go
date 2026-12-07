@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -37,7 +38,7 @@ func TestProtocol(t *testing.T) {
 			assert.Equal(t, "a&b,c?d", r.URL.Query().Get("tags"))
 			return
 		}
-		assert.Equal(t, "/v1/suspense-cache/ns$b876d32", r.URL.Path)
+		assert.Equal(t, "/v1/suspense-cache/ns$2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683", r.URL.Path)
 		switch r.Method {
 		case http.MethodPost:
 			body, err := io.ReadAll(r.Body)
@@ -129,15 +130,27 @@ func TestConfiguration(t *testing.T) {
 }
 
 func TestHashAndEscaping(t *testing.T) {
-	for key, want := range map[string]string{"": "1505", "key": "b876d32", "hello": "a9cede7", "😀": "50fe98"} {
+	// Digests from @vercel/functions, as listed in vercel/vercel-py#569.
+	for key, want := range map[string]string{
+		"":              "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		"key":           "2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683",
+		"🚀 emoji key 🔑": "51667eebfa1561b4d2babc81a5063ae2070794c5cea379a234c3e6ece68e3673",
+	} {
 		require.Equal(t, want, defaultKeyHash(key), "hash(%q)", key)
 	}
+	seen := make(map[string]struct{}, 100_000)
+	for i := range 100_000 {
+		seen[defaultKeyHash("key-"+strconv.Itoa(i))] = struct{}{}
+	}
+	require.Len(t, seen, 100_000)
 	client := testClient(t, func(_ http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/v1/suspense-cache/a%2Fb%3Fc%23d", r.URL.EscapedPath())
 		assert.Empty(t, r.URL.RawQuery)
 	}, &ClientOptions{KeyHashFunction: func(s string) string { return s }})
 	require.NoError(t, client.Delete(t.Context(), "a/b?c#d", nil))
-	for _, key := range []string{"", ".", "..", "revalidate", "\xff"} {
+	// "a\xed\xa0\x80b" encodes a lone surrogate. JS hashes one as U+FFFD, but it
+	// is invalid UTF-8 in Go, so the client rejects it like any invalid key.
+	for _, key := range []string{"", ".", "..", "revalidate", "\xff", "a\xed\xa0\x80b"} {
 		var validation *ValidationError
 		require.ErrorAs(t, client.Delete(t.Context(), key, nil), &validation, "accepted key %q", key)
 	}
