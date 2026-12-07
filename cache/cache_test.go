@@ -2,7 +2,6 @@ package cache
 
 import (
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +9,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
+// Handlers run outside the test goroutine, so they use assert instead of require.
 func testClient(t *testing.T, handler http.HandlerFunc, opts *ClientOptions) *Client {
 	t.Helper()
 	server := httptest.NewServer(handler)
@@ -21,9 +24,7 @@ func testClient(t *testing.T, handler http.HandlerFunc, opts *ClientOptions) *Cl
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "")
 	t.Setenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "")
 	client, err := NewFromEnv(opts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return client
 }
 
@@ -31,31 +32,19 @@ func TestProtocol(t *testing.T) {
 	var methods []string
 	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		methods = append(methods, r.Method)
-		if r.Header.Get("Authorization") != "" {
-			t.Error("client supplied a credential in Hive mode")
-		}
+		assert.Empty(t, r.Header.Get("Authorization"), "client supplied a credential in Hive mode")
 		if strings.HasSuffix(r.URL.Path, "/revalidate") {
-			if r.URL.Query().Get("tags") != "a&b,c?d" {
-				t.Errorf("tags = %q", r.URL.RawQuery)
-			}
+			assert.Equal(t, "a&b,c?d", r.URL.Query().Get("tags"))
 			return
 		}
-		if r.URL.Path != "/v1/suspense-cache/ns$b876d32" {
-			t.Errorf("path = %s", r.URL.Path)
-		}
+		assert.Equal(t, "/v1/suspense-cache/ns$b876d32", r.URL.Path)
 		switch r.Method {
 		case http.MethodPost:
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Error(err)
-			}
-			if string(body) != `{"value":42}` {
-				t.Errorf("body = %s", body)
-			}
+			assert.NoError(t, err)
+			assert.Equal(t, `{"value":42}`, string(body))
 			for k, want := range map[string]string{"X-Vercel-Revalidate": "60", "X-Vercel-Cache-Tags": "a&b,c?d", "X-Vercel-Cache-Item-Name": "display", "Content-Type": "application/json"} {
-				if r.Header.Get(k) != want {
-					t.Errorf("%s = %q", k, r.Header.Get(k))
-				}
+				assert.Equal(t, want, r.Header.Get(k), k)
 			}
 		case http.MethodGet:
 			w.Header().Set("X-Vercel-Cache-State", "fresh")
@@ -63,24 +52,13 @@ func TestProtocol(t *testing.T) {
 		}
 	}, &ClientOptions{Namespace: "ns"})
 	err := client.Set(t.Context(), "key", map[string]int{"value": 42}, &SetOptions{TTLSeconds: 60, Tags: []string{"a&b", "c?d"}, Name: "display"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	result, err := client.Get(t.Context(), "key", nil)
-	if err != nil || string(result.Data) != `{"value":42}` {
-		t.Fatalf("get: %s, %v", result.Data, err)
-	}
-	err = client.Delete(t.Context(), "key", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = client.ExpireTag(t.Context(), []string{"a&b", "c?d"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(methods, ",") != "POST,GET,DELETE,POST" {
-		t.Fatal(methods)
-	}
+	require.NoError(t, err)
+	require.Equal(t, `{"value":42}`, string(result.Data))
+	require.NoError(t, client.Delete(t.Context(), "key", nil))
+	require.NoError(t, client.ExpireTag(t.Context(), []string{"a&b", "c?d"}, nil))
+	require.Equal(t, []string{http.MethodPost, http.MethodGet, http.MethodDelete, http.MethodPost}, methods)
 }
 
 func TestGetStates(t *testing.T) {
@@ -105,17 +83,21 @@ func TestGetStates(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}, nil)
 			result, err := client.Get(t.Context(), "key", nil)
-			if errors.Is(err, ErrNotFound) != tc.miss || (err != nil) != (tc.miss || tc.fail) {
-				t.Fatalf("error: %v", err)
+			switch {
+			case tc.miss:
+				require.ErrorIs(t, err, ErrNotFound)
+			case tc.fail:
+				require.Error(t, err)
+				require.NotErrorIs(t, err, ErrNotFound)
+			default:
+				require.NoError(t, err)
+				require.Equal(t, tc.body, string(result.Data))
 			}
-			if err == nil && string(result.Data) != tc.body {
-				t.Fatalf("data: %s", result.Data)
-			}
-			if tc.status == 503 {
+			if tc.status == http.StatusServiceUnavailable {
 				var apiErr *APIError
-				if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusServiceUnavailable || strings.Contains(err.Error(), "secret") {
-					t.Fatalf("API error: %v", err)
-				}
+				require.ErrorAs(t, err, &apiErr)
+				require.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode)
+				require.NotContains(t, err.Error(), "secret")
 			}
 		})
 	}
@@ -139,33 +121,25 @@ func TestConfiguration(t *testing.T) {
 			t.Setenv(tc.field, tc.value)
 			_, err := NewFromEnv(nil)
 			var validation *ValidationError
-			if !errors.As(err, &validation) || validation.Parameter != tc.field || !strings.HasPrefix(err.Error(), tc.field+" ") {
-				t.Fatalf("error = %v", err)
-			}
+			require.ErrorAs(t, err, &validation)
+			require.Equal(t, tc.field, validation.Parameter)
+			require.True(t, strings.HasPrefix(err.Error(), tc.field+" "), "message does not name the parameter: %s", err)
 		})
 	}
 }
 
 func TestHashAndEscaping(t *testing.T) {
 	for key, want := range map[string]string{"": "1505", "key": "b876d32", "hello": "a9cede7", "😀": "50fe98"} {
-		if got := defaultKeyHash(key); got != want {
-			t.Errorf("hash(%q) = %s, want %s", key, got, want)
-		}
+		require.Equal(t, want, defaultKeyHash(key), "hash(%q)", key)
 	}
 	client := testClient(t, func(_ http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() != "/v1/suspense-cache/a%2Fb%3Fc%23d" || r.URL.RawQuery != "" {
-			t.Errorf("URL: %s", r.URL)
-		}
+		assert.Equal(t, "/v1/suspense-cache/a%2Fb%3Fc%23d", r.URL.EscapedPath())
+		assert.Empty(t, r.URL.RawQuery)
 	}, &ClientOptions{KeyHashFunction: func(s string) string { return s }})
-	err := client.Delete(t.Context(), "a/b?c#d", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, client.Delete(t.Context(), "a/b?c#d", nil))
 	for _, key := range []string{"", ".", "..", "revalidate", "\xff"} {
-		err = client.Delete(t.Context(), key, nil)
-		if err == nil {
-			t.Errorf("accepted key %q", key)
-		}
+		var validation *ValidationError
+		require.ErrorAs(t, client.Delete(t.Context(), key, nil), &validation, "accepted key %q", key)
 	}
 }
 
@@ -174,45 +148,33 @@ func TestCancellationAndBodyTimeout(t *testing.T) {
 		w.Header().Set("X-Vercel-Cache-State", "fresh")
 		w.WriteHeader(http.StatusOK)
 		flusher, ok := w.(http.Flusher)
-		if !ok {
-			t.Error("missing Flusher")
+		if !assert.True(t, ok, "missing Flusher") {
 			return
 		}
 		flusher.Flush()
 		<-r.Context().Done()
 	}, &ClientOptions{Timeout: 30 * time.Millisecond})
 	_, err := client.Get(t.Context(), "key", nil)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("timeout: %v", err)
-	}
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err = client.Delete(ctx, "key", nil)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel: %v", err)
-	}
+	require.ErrorIs(t, client.Delete(ctx, "key", nil), context.Canceled)
 }
 
 func TestRedirectAndOptionsCopy(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("redirect followed") }))
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { assert.Fail(t, "redirect followed") }))
 	defer target.Close()
 	original := &http.Client{}
 	opts := &ClientOptions{HTTPClient: original, Namespace: "before"}
 	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.URL.Path, "before$") {
-			t.Errorf("options mutated: %s", r.URL)
-		}
+		assert.Contains(t, r.URL.Path, "before$", "options mutated")
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
 	}, opts)
 	opts.Namespace = "after"
-	if original.CheckRedirect != nil {
-		t.Fatal("mutated caller's HTTP client")
-	}
-	err := client.Delete(t.Context(), "key", nil)
+	require.Nil(t, original.CheckRedirect, "mutated caller's HTTP client")
 	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTemporaryRedirect {
-		t.Fatalf("redirect: %v", err)
-	}
+	require.ErrorAs(t, client.Delete(t.Context(), "key", nil), &apiErr)
+	require.Equal(t, http.StatusTemporaryRedirect, apiErr.StatusCode)
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -227,14 +189,10 @@ func TestDefaultHTTPClient(t *testing.T) {
 		used = true
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
 	})
-	client := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("bypassed http.DefaultClient") }, nil)
-	if http.DefaultClient.CheckRedirect != nil {
-		t.Fatal("mutated http.DefaultClient")
-	}
-	err := client.Delete(t.Context(), "key", nil)
-	if err != nil || !used {
-		t.Fatalf("delete: %v, used http.DefaultClient: %v", err, used)
-	}
+	client := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "bypassed http.DefaultClient") }, nil)
+	require.Nil(t, http.DefaultClient.CheckRedirect, "mutated http.DefaultClient")
+	require.NoError(t, client.Delete(t.Context(), "key", nil))
+	require.True(t, used, "did not use http.DefaultClient")
 }
 
 func TestConcurrentUseAndEnvironmentSnapshot(t *testing.T) {
@@ -248,50 +206,32 @@ func TestConcurrentUseAndEnvironmentSnapshot(t *testing.T) {
 	for range 10 {
 		wg.Go(func() {
 			_, err := client.Get(t.Context(), "key", nil)
-			if err != nil {
-				t.Error(err)
-			}
+			assert.NoError(t, err)
 		})
 	}
 	wg.Wait()
 }
 
 func TestInvalidSetAndTags(t *testing.T) {
-	client := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }, nil)
+	client := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "unexpected request") }, nil)
 	for _, opts := range []*SetOptions{{TTLSeconds: -1}, {Tags: []string{"a,b"}}, {Tags: []string{""}}, {Tags: []string{" x"}}, {Name: "\r\n"}} {
 		var validation *ValidationError
-		err := client.Set(t.Context(), "key", 42, opts)
-		if !errors.As(err, &validation) {
-			t.Fatalf("error = %v", err)
-		}
+		require.ErrorAs(t, client.Set(t.Context(), "key", 42, opts), &validation, "%+v", opts)
 	}
-	err := client.Set(t.Context(), "key", make(chan int), nil)
-	if err == nil {
-		t.Fatal("accepted non-JSON value")
-	}
-	err = client.ExpireTag(t.Context(), nil, nil)
-	if err == nil {
-		t.Fatal("accepted empty tags")
-	}
+	require.Error(t, client.Set(t.Context(), "key", make(chan int), nil), "accepted non-JSON value")
+	require.Error(t, client.ExpireTag(t.Context(), nil, nil), "accepted empty tags")
 }
 
 func TestRuntimeHeadersAndTimeoutOverride(t *testing.T) {
 	testClient(t, func(_ http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Runtime-Routing") != "route" {
-			t.Error("missing runtime header")
-		}
+		assert.Equal(t, "route", r.Header.Get("X-Runtime-Routing"))
 	}, nil)
 	t.Setenv("RUNTIME_CACHE_HEADERS", `{"x-runtime-routing":"route"}`)
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "invalid")
 	client, err := NewFromEnv(&ClientOptions{Timeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
-	err = client.Delete(t.Context(), "key", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, client.Delete(t.Context(), "key", nil))
 }
 
 func TestWriteStatuses(t *testing.T) {
@@ -302,8 +242,8 @@ func TestWriteStatuses(t *testing.T) {
 		"expireTag": client.ExpireTag(t.Context(), []string{"tag"}, nil),
 	} {
 		var apiErr *APIError
-		if !errors.As(err, &apiErr) || apiErr.Operation != name || apiErr.StatusCode != http.StatusForbidden {
-			t.Errorf("%s: %v", name, err)
-		}
+		require.ErrorAs(t, err, &apiErr, name)
+		require.Equal(t, name, apiErr.Operation)
+		require.Equal(t, http.StatusForbidden, apiErr.StatusCode, name)
 	}
 }
