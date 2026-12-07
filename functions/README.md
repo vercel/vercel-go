@@ -1,7 +1,7 @@
 # Vercel Functions helpers for Go
 
-`github.com/vercel/vercel-go/functions` reads what Vercel tells your Go code about a deployment and each request: the system environment variables, and the client's IP address and location.  
-It's the Go counterpart of `getEnv`, `ipAddress`, and `geolocation` in the JavaScript [`@vercel/functions`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package) package.
+`github.com/vercel/vercel-go/functions` reads what Vercel tells your Go code about a deployment and each request: the system environment variables, and the client's IP address and location. It also keeps a function's invocation active while background work finishes after the response.  
+It's the Go counterpart of `getEnv`, `ipAddress`, `geolocation`, and `waitUntil` in the JavaScript [`@vercel/functions`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package) package.
 
 See the [reference on pkg.go.dev](https://pkg.go.dev/github.com/vercel/vercel-go/functions) for the full API documentation.
 
@@ -105,6 +105,52 @@ func clientCountry(ctx context.Context) (string, error) {
 `WithHeaders` stores a copy of the headers, and `Headers` returns a new copy on every call, so changing one copy never affects another.
 
 When the context has no headers, `Headers` returns nil, which `Geolocation` and `IPAddress` treat like a request without Vercel's headers.
+
+## Keep working after the response
+
+Vercel can stop a function's invocation as soon as it has sent the response. `WaitUntil` schedules work that keeps the invocation active until the work returns, such as sending analytics or warming a cache. First wrap your server's handler with `Handler`, so each request knows which invocation it belongs to:
+
+```go
+server := &http.Server{
+	Addr:              ":" + port,
+	Handler:           functions.Handler(mux),
+	ReadHeaderTimeout: 10 * time.Second,
+}
+```
+
+Then call `WaitUntil` from a handler with the request's context:
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	functions.WaitUntil(r.Context(), func(ctx context.Context) {
+		if err := recordVisit(ctx); err != nil {
+			log.Printf("record visit: %v", err)
+		}
+	})
+
+	fmt.Fprintln(w, "Hello!")
+}
+```
+
+`WaitUntil` returns right away and runs the task in its own goroutine.
+
+- The task's context keeps the values of the context you passed, but it isn't canceled when the request ends. It's canceled when the task returns.
+- When the work schedules more work, pass it the task's context, as in `functions.WaitUntil(ctx, next)`. The invocation stays active until all of it returns.
+- A panic in a task is logged with its stack trace and doesn't stop your server.
+- Pass the context of a request that `Handler` wrapped. Code below your handler can take it as an argument, like any context.
+
+Vercel still stops the invocation at its maximum duration, whether or not your tasks are done. `Deadline` reports that time. The task's context expires one second earlier, so a task that stops when `ctx` is done still finishes in time. For long work, check how much time is left before you start:
+
+```go
+if deadline, ok := functions.Deadline(ctx); ok && time.Until(deadline) < time.Minute {
+	log.Print("skipping the sync, less than a minute left")
+	return
+}
+```
+
+`Handler` also removes the internal headers it reads, which identify the invocation and its deadline, so your handlers don't see them. It doesn't change any other request header or the request's context cancellation, and it passes the `http.ResponseWriter` through as is. On Vercel, it adds an internal response header that Vercel removes before the response reaches the client.
+
+In local development, and anywhere else Vercel isn't keeping invocations active, `Handler` and `WaitUntil` still work: tasks run in goroutines and nothing waits for them. `Deadline` reports false there, even if a request carries Vercel's deadline header, so clients can't set it. Calling `WaitUntil` with a plain context, or after the invocation has ended, behaves the same way. A nil task does nothing.
 
 ## Test your code
 
