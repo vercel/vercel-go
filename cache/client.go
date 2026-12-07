@@ -69,8 +69,9 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("runtime cache %s: HTTP %d", e.Operation, e.StatusCode)
 }
 
-func invalid(field, message string) error {
-	return &ValidationError{Parameter: field, Message: message}
+// newValidationError reports input or configuration rejected before a request is sent.
+func newValidationError(parameter, message string) *ValidationError {
+	return &ValidationError{Parameter: parameter, Message: message}
 }
 
 // NewFromEnv reads RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS once.
@@ -79,32 +80,32 @@ func invalid(field, message string) error {
 // There is no process-local fallback and no sc-* request-header support.
 func NewFromEnv(options *ClientOptions) (*Client, error) {
 	if os.Getenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE") == "true" {
-		return nil, invalid("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "HTTP cache is disabled")
+		return nil, newValidationError("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "HTTP cache is disabled")
 	}
 	endpoint := os.Getenv("RUNTIME_CACHE_ENDPOINT")
 	u, err := url.Parse(endpoint)
 	if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Opaque != "" {
-		return nil, invalid("RUNTIME_CACHE_ENDPOINT", "must be an absolute HTTP(S) URL")
+		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must be an absolute HTTP(S) URL")
 	}
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
-		return nil, invalid("RUNTIME_CACHE_ENDPOINT", "must not contain user info, query, or fragment")
+		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must not contain user info, query, or fragment")
 	}
 	// Decode values separately: encoding/json accepts null into a string, but
 	// runtime headers must contain actual strings.
 	var raw map[string]json.RawMessage
 	err = json.Unmarshal([]byte(os.Getenv("RUNTIME_CACHE_HEADERS")), &raw)
 	if err != nil || raw == nil {
-		return nil, invalid("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
+		return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
 	}
 	headers := make(http.Header, len(raw))
 	for name, value := range raw {
 		var s string
 		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &s) != nil || !validHeaderName(name) || !validHeaderValue(s) {
-			return nil, invalid("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
 		}
 		canonical := http.CanonicalHeaderKey(name)
 		if _, exists := headers[canonical]; exists {
-			return nil, invalid("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
 		}
 		headers.Set(name, s)
 	}
@@ -117,19 +118,19 @@ func NewFromEnv(options *ClientOptions) (*Client, error) {
 		if rawTimeout := os.Getenv("RUNTIME_CACHE_TIMEOUT"); rawTimeout != "" {
 			ms, err := strconv.ParseInt(rawTimeout, 10, 64)
 			if err != nil || ms <= 0 || ms > int64((1<<63-1)/time.Millisecond) {
-				return nil, invalid("RUNTIME_CACHE_TIMEOUT", "must be positive integer milliseconds within time.Duration range")
+				return nil, newValidationError("RUNTIME_CACHE_TIMEOUT", "must be positive integer milliseconds within time.Duration range")
 			}
 			opts.Timeout = time.Duration(ms) * time.Millisecond
 		}
 	}
 	if opts.Timeout < 0 {
-		return nil, invalid("ClientOptions.Timeout", "must not be negative")
+		return nil, newValidationError("ClientOptions.Timeout", "must not be negative")
 	}
 	if !utf8.ValidString(opts.Namespace) {
-		return nil, invalid("ClientOptions.Namespace", "must be valid UTF-8")
+		return nil, newValidationError("ClientOptions.Namespace", "must be valid UTF-8")
 	}
 	if !utf8.ValidString(opts.NamespaceSeparator) {
-		return nil, invalid("ClientOptions.NamespaceSeparator", "must be valid UTF-8")
+		return nil, newValidationError("ClientOptions.NamespaceSeparator", "must be valid UTF-8")
 	}
 	if opts.NamespaceSeparator == "" {
 		opts.NamespaceSeparator = "$"
@@ -181,14 +182,14 @@ func defaultKeyHash(key string) string {
 
 func (c *Client) itemURL(key string) (string, error) {
 	if !utf8.ValidString(key) {
-		return "", invalid("key", "must be valid UTF-8")
+		return "", newValidationError("key", "must be valid UTF-8")
 	}
 	wire := c.hash(key)
 	if c.namespace != "" {
 		wire = c.namespace + c.separator + wire
 	}
 	if !utf8.ValidString(wire) || wire == "" || wire == "." || wire == ".." || reservedItemKey(wire) {
-		return "", invalid("key", "transformed key is invalid or reserved")
+		return "", newValidationError("key", "transformed key is invalid or reserved")
 	}
 	return c.endpoint + url.PathEscape(wire), nil
 }

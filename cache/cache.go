@@ -75,14 +75,14 @@ func (c *Client) Set(ctx context.Context, key string, value any, options *SetOpt
 		opts = *options
 	}
 	if opts.TTLSeconds < 0 {
-		return invalid("SetOptions.TTLSeconds", "must not be negative")
+		return newValidationError("SetOptions.TTLSeconds", "must not be negative")
 	}
 	err = validateTags(opts.Tags, "SetOptions.Tags")
 	if err != nil {
 		return err
 	}
 	if !validHeaderValue(opts.Name) {
-		return invalid("SetOptions.Name", "must be a valid HTTP header value")
+		return newValidationError("SetOptions.Name", "must be a valid HTTP header value")
 	}
 	body, err := json.Marshal(value)
 	if err != nil {
@@ -121,7 +121,7 @@ type ExpireTagOptions struct{}
 // namespaces. Success means acceptance, not completion of global propagation.
 func (c *Client) ExpireTag(ctx context.Context, tags []string, _ *ExpireTagOptions) error {
 	if len(tags) == 0 {
-		return invalid("tags", "at least one tag is required")
+		return newValidationError("tags", "at least one tag is required")
 	}
 	err := validateTags(tags, "tags")
 	if err != nil {
@@ -134,7 +134,7 @@ func (c *Client) ExpireTag(ctx context.Context, tags []string, _ *ExpireTagOptio
 func validateTags(tags []string, field string) error {
 	for _, tag := range tags {
 		if tag == "" || strings.TrimSpace(tag) != tag || strings.ContainsAny(tag, ",\t") || !validHeaderValue(tag) || !utf8.ValidString(tag) {
-			return invalid(field, "must contain nonempty UTF-8 tags without commas, control characters, or surrounding whitespace")
+			return newValidationError(field, "must contain nonempty UTF-8 tags without commas, control characters, or surrounding whitespace")
 		}
 	}
 	return nil
