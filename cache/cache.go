@@ -30,21 +30,21 @@ func (c *Client) Get(ctx context.Context, key string, _ *GetOptions) (GetResult,
 		if res.StatusCode == http.StatusNotFound {
 			return ErrNotFound
 		}
-		statusErr := checkStatus("get", res.StatusCode)
-		if statusErr != nil {
-			return statusErr
+		rErr := checkStatus("get", res.StatusCode)
+		if rErr != nil {
+			return rErr
 		}
 		// Like @vercel/functions, serve only explicitly fresh entries.
 		if res.Header.Get("X-Vercel-Cache-State") != "fresh" {
 			return ErrNotFound
 		}
-		body, readErr := io.ReadAll(res.Body)
-		if readErr != nil {
-			return fmt.Errorf("runtime cache get: read body: %w", readErr)
+		body, rErr := io.ReadAll(res.Body)
+		if rErr != nil {
+			return fmt.Errorf("runtime cache get: read body: %w", rErr)
 		}
-		decodeErr := json.Unmarshal(body, &result.Data)
-		if decodeErr != nil {
-			return fmt.Errorf("runtime cache get: decode JSON: %w", decodeErr)
+		rErr = json.Unmarshal(body, &result.Data)
+		if rErr != nil {
+			return fmt.Errorf("runtime cache get: decode JSON: %w", rErr)
 		}
 		return nil
 	})
