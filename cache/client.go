@@ -1,10 +1,11 @@
 // Package cache provides JSON access to Vercel Runtime Cache through the
-// endpoint and credentials configured by the runtime. Configuration can come
-// from environment variables or a rotating file; no request context is required.
+// endpoint configured by the runtime. In Hive, the egress proxy injects the
+// credential; this package does not read request headers or mint tokens.
 package cache
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -37,7 +38,6 @@ type ClientOptions struct {
 // Client accesses Runtime Cache and may be shared by goroutines.
 // Construct it with NewFromEnv.
 type Client struct {
-	configFile string
 	endpoint   string
 	headers    http.Header
 	namespace  string
@@ -73,23 +73,40 @@ func invalid(field, message string) error {
 	return &ValidationError{Parameter: field, Message: message}
 }
 
-// NewFromEnv selects RUNTIME_CACHE_CONFIG_FILE when set, otherwise it reads
-// RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS (a JSON object of strings).
-// The file path is captured at construction, but its contents are read on each
-// operation to pick up credential rotation. The file need not exist yet.
-// Static environment configuration is validated and captured at construction.
+// NewFromEnv reads RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS once.
+// The latter must be a JSON object of strings; {} is valid for Hive's credential
+// injection. Missing, invalid, or disabled configuration returns an error.
+// There is no process-local fallback and no sc-* request-header support.
 func NewFromEnv(options *ClientOptions) (*Client, error) {
 	if os.Getenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE") == "true" {
 		return nil, invalid("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "HTTP cache is disabled")
 	}
-	configFile := os.Getenv("RUNTIME_CACHE_CONFIG_FILE")
-	var config connectionConfig
-	if configFile == "" {
-		var err error
-		config, err = parseConnection(os.Getenv("RUNTIME_CACHE_ENDPOINT"), []byte(os.Getenv("RUNTIME_CACHE_HEADERS")), "RUNTIME_CACHE_ENDPOINT", "RUNTIME_CACHE_HEADERS")
-		if err != nil {
-			return nil, err
+	endpoint := os.Getenv("RUNTIME_CACHE_ENDPOINT")
+	u, err := url.Parse(endpoint)
+	if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Opaque != "" {
+		return nil, invalid("RUNTIME_CACHE_ENDPOINT", "must be an absolute HTTP(S) URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
+		return nil, invalid("RUNTIME_CACHE_ENDPOINT", "must not contain user info, query, or fragment")
+	}
+	// Decode values separately: encoding/json accepts null into a string, but
+	// runtime headers must contain actual strings.
+	var raw map[string]json.RawMessage
+	err = json.Unmarshal([]byte(os.Getenv("RUNTIME_CACHE_HEADERS")), &raw)
+	if err != nil || raw == nil {
+		return nil, invalid("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
+	}
+	headers := make(http.Header, len(raw))
+	for name, value := range raw {
+		var s string
+		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &s) != nil || !validHeaderName(name) || !validHeaderValue(s) {
+			return nil, invalid("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
 		}
+		canonical := http.CanonicalHeaderKey(name)
+		if _, exists := headers[canonical]; exists {
+			return nil, invalid("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
+		}
+		headers.Set(name, s)
 	}
 	var opts ClientOptions
 	if options != nil {
@@ -126,7 +143,7 @@ func NewFromEnv(options *ClientOptions) (*Client, error) {
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
-		configFile: configFile, endpoint: config.endpoint, headers: config.headers,
+		endpoint: strings.TrimRight(endpoint, "/") + "/", headers: headers,
 		namespace: opts.Namespace, separator: opts.NamespaceSeparator, hash: opts.KeyHashFunction,
 		timeout: opts.Timeout, httpClient: client,
 	}, nil
@@ -162,7 +179,7 @@ func defaultKeyHash(key string) string {
 	return strconv.FormatUint(uint64(hash), 16)
 }
 
-func (c *Client) itemPath(key string) (string, error) {
+func (c *Client) itemURL(key string) (string, error) {
 	if !utf8.ValidString(key) {
 		return "", invalid("key", "must be valid UTF-8")
 	}
@@ -173,7 +190,7 @@ func (c *Client) itemPath(key string) (string, error) {
 	if !utf8.ValidString(wire) || wire == "" || wire == "." || wire == ".." || reservedItemKey(wire) {
 		return "", invalid("key", "transformed key is invalid or reserved")
 	}
-	return url.PathEscape(wire), nil
+	return c.endpoint + url.PathEscape(wire), nil
 }
 
 // reservedItemKey mirrors the cache service's control routes and storage fields.
@@ -191,19 +208,11 @@ func reservedItemKey(key string) bool {
 func (c *Client) request(ctx context.Context, operation, method, target string, headers http.Header, body string, handle func(*http.Response) error) error {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	err := ctx.Err()
+	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("runtime cache %s: %w", operation, err)
 	}
-	config, err := c.connection()
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, method, config.endpoint+target, strings.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("runtime cache %s: %w", operation, err)
-	}
-	req.Header = config.headers.Clone()
+	req.Header = c.headers.Clone()
 	for key, values := range headers {
 		req.Header[key] = append([]string(nil), values...)
 	}

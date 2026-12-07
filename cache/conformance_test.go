@@ -33,7 +33,7 @@ func TestReservedKeysAfterTransformation(t *testing.T) {
 	client := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected request") }, nil)
 	for _, key := range []string{"revalidate", "invalidate", "areTagsTouched", "mostRecentTagExpiration", "x-size", "x-tags:", "x-tags:metadata"} {
 		// The original name is harmless with the default hash.
-		_, err := client.itemPath(key)
+		_, err := client.itemURL(key)
 		if err != nil {
 			t.Errorf("default hash of %q: %v", key, err)
 		}
@@ -42,8 +42,8 @@ func TestReservedKeysAfterTransformation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		target, err := namespaced.itemPath(key)
-		if err != nil || target != url.PathEscape("app$"+key) {
+		target, err := namespaced.itemURL(key)
+		if err != nil || target != client.endpoint+url.PathEscape("app$"+key) {
 			t.Errorf("namespaced %q: %q, %v", key, target, err)
 		}
 	}
@@ -87,14 +87,14 @@ func TestWireKeyConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected HTTP request") }, nil)
+	base := testClient(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected HTTP request") }, nil)
 	for _, vector := range vectors {
 		client, err := NewFromEnv(&ClientOptions{Namespace: vector.Namespace, NamespaceSeparator: vector.Separator})
 		if err != nil {
 			t.Fatal(err)
 		}
-		target, err := client.itemPath(vector.Key)
-		if err != nil || target != url.PathEscape(vector.Wire) {
+		target, err := client.itemURL(vector.Key)
+		if err != nil || target != base.endpoint+url.PathEscape(vector.Wire) {
 			t.Errorf("%+v: %q, %v", vector, target, err)
 		}
 	}
