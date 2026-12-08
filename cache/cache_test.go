@@ -208,6 +208,20 @@ func TestDefaultHTTPClient(t *testing.T) {
 	require.True(t, used, "did not use http.DefaultClient")
 }
 
+func TestUninitializedClient(t *testing.T) {
+	var nilClient *Client
+	for name, client := range map[string]*Client{"nil": nilClient, "zero": {}} {
+		t.Run(name, func(t *testing.T) {
+			_, err := client.Get(t.Context(), "key", nil)
+			require.ErrorIs(t, err, errNotInitialized)
+			require.ErrorContains(t, err, "NewFromEnv")
+			require.ErrorIs(t, client.Set(t.Context(), "key", 1, nil), errNotInitialized)
+			require.ErrorIs(t, client.Delete(t.Context(), "key", nil), errNotInitialized)
+			require.ErrorIs(t, client.ExpireTag(t.Context(), []string{"tag"}, nil), errNotInitialized)
+		})
+	}
+}
+
 func TestConcurrentUseAndEnvironmentSnapshot(t *testing.T) {
 	client := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Vercel-Cache-State", "fresh")

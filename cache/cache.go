@@ -21,6 +21,10 @@ type GetResult struct{ Data json.RawMessage }
 // Get returns ErrNotFound for a missing or non-fresh entry. Other failures
 // remain errors so callers can distinguish an outage from a cache miss.
 func (c *Client) Get(ctx context.Context, key string, _ *GetOptions) (GetResult, error) {
+	err := c.checkInitialized()
+	if err != nil {
+		return GetResult{}, err
+	}
 	target, err := c.itemURL(key)
 	if err != nil {
 		return GetResult{}, err
@@ -66,6 +70,10 @@ type SetOptions struct {
 
 // Set JSON-encodes value and replaces the entry at key.
 func (c *Client) Set(ctx context.Context, key string, value any, options *SetOptions) error {
+	err := c.checkInitialized()
+	if err != nil {
+		return err
+	}
 	target, err := c.itemURL(key)
 	if err != nil {
 		return err
@@ -107,6 +115,10 @@ type DeleteOptions struct{}
 
 // Delete removes an entry.
 func (c *Client) Delete(ctx context.Context, key string, _ *DeleteOptions) error {
+	err := c.checkInitialized()
+	if err != nil {
+		return err
+	}
 	target, err := c.itemURL(key)
 	if err != nil {
 		return err
@@ -120,10 +132,14 @@ type ExpireTagOptions struct{}
 // ExpireTag requests expiration of entries matching any of tags, across all
 // namespaces. Success means acceptance, not completion of global propagation.
 func (c *Client) ExpireTag(ctx context.Context, tags []string, _ *ExpireTagOptions) error {
+	err := c.checkInitialized()
+	if err != nil {
+		return err
+	}
 	if len(tags) == 0 {
 		return newValidationError("tags", "must contain at least one tag")
 	}
-	err := validateTags(tags, "tags")
+	err = validateTags(tags, "tags")
 	if err != nil {
 		return err
 	}

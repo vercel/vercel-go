@@ -38,7 +38,8 @@ type ClientOptions struct {
 }
 
 // Client accesses Runtime Cache and may be shared by goroutines.
-// Construct it with NewFromEnv.
+// Construct it with NewFromEnv. A nil or zero Client is not usable: its
+// methods return an error.
 type Client struct {
 	endpoint   string
 	headers    http.Header
@@ -51,6 +52,9 @@ type Client struct {
 
 // ErrNotFound reports a missing or non-fresh cache entry.
 var ErrNotFound = errors.New("runtime cache entry not found")
+
+// errNotInitialized reports a Client that NewFromEnv did not create.
+var errNotInitialized = errors.New("client is not initialized: create it with NewFromEnv")
 
 // ValidationError identifies invalid configuration or operation input.
 type ValidationError struct {
@@ -192,6 +196,15 @@ func validHeaderValue(s string) bool {
 func defaultKeyHash(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
+}
+
+// checkInitialized rejects a nil or zero Client, whose hash and httpClient are
+// unset, so operations return an error instead of panicking.
+func (c *Client) checkInitialized() error {
+	if c == nil || c.hash == nil || c.httpClient == nil {
+		return errNotInitialized
+	}
+	return nil
 }
 
 func (c *Client) itemURL(key string) (string, error) {
