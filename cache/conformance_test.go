@@ -37,7 +37,7 @@ func TestReservedKeysAfterTransformation(t *testing.T) {
 		_, err := client.itemURL(key)
 		require.NoError(t, err, "default hash of %q", key)
 		// It is also harmless when a namespace prefixes an identity hash.
-		namespaced, err := NewFromEnv(&ClientOptions{Namespace: "app", KeyHashFunction: func(key string) string { return key }})
+		namespaced, err := New(&ClientOptions{Namespace: "app", KeyHashFunction: func(key string) string { return key }})
 		require.NoError(t, err)
 		target, err := namespaced.itemURL(key)
 		require.NoError(t, err, "namespaced %q", key)
@@ -48,7 +48,7 @@ func TestReservedKeysAfterTransformation(t *testing.T) {
 		{Namespace: "x", NamespaceSeparator: "-", KeyHashFunction: func(string) string { return "size" }},
 		{Namespace: "x-tags", NamespaceSeparator: ":", KeyHashFunction: func(string) string { return "metadata" }},
 	} {
-		transformed, err := NewFromEnv(&opts)
+		transformed, err := New(&opts)
 		require.NoError(t, err)
 		_, getErr := transformed.Get(t.Context(), "ordinary", nil)
 		for operation, err := range map[string]error{
@@ -78,7 +78,7 @@ func TestWireKeyConformance(t *testing.T) {
 	require.NotEmpty(t, vectors)
 	base := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "unexpected HTTP request") }, nil)
 	for _, vector := range vectors {
-		client, err := NewFromEnv(&ClientOptions{Namespace: vector.Namespace, NamespaceSeparator: vector.Separator})
+		client, err := New(&ClientOptions{Namespace: vector.Namespace, NamespaceSeparator: vector.Separator})
 		require.NoError(t, err)
 		target, err := client.itemURL(vector.Key)
 		require.NoError(t, err, "%+v", vector)

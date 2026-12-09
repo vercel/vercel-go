@@ -24,7 +24,7 @@ func testClient(t *testing.T, handler http.HandlerFunc, opts *ClientOptions) *Cl
 	t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "")
 	t.Setenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "")
-	client, err := NewFromEnv(opts)
+	client, err := New(opts)
 	require.NoError(t, err)
 	return client
 }
@@ -120,7 +120,7 @@ func TestConfiguration(t *testing.T) {
 			t.Setenv("RUNTIME_CACHE_TIMEOUT", "")
 			t.Setenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "")
 			t.Setenv(tc.field, tc.value)
-			_, err := NewFromEnv(nil)
+			_, err := New(nil)
 			var validation *ValidationError
 			require.ErrorAs(t, err, &validation)
 			require.Equal(t, tc.field, validation.Parameter)
@@ -214,7 +214,7 @@ func TestUninitializedClient(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := client.Get(t.Context(), "key", nil)
 			require.ErrorIs(t, err, errNotInitialized)
-			require.ErrorContains(t, err, "NewFromEnv")
+			require.ErrorContains(t, err, "New")
 			require.ErrorIs(t, client.Set(t.Context(), "key", 1, nil), errNotInitialized)
 			require.ErrorIs(t, client.Delete(t.Context(), "key", nil), errNotInitialized)
 			require.ErrorIs(t, client.ExpireTag(t.Context(), []string{"tag"}, nil), errNotInitialized)
@@ -255,7 +255,7 @@ func TestRuntimeHeadersAndTimeoutOverride(t *testing.T) {
 	}, nil)
 	t.Setenv("RUNTIME_CACHE_HEADERS", `{"x-runtime-routing":"route"}`)
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "invalid")
-	client, err := NewFromEnv(&ClientOptions{Timeout: time.Second})
+	client, err := New(&ClientOptions{Timeout: time.Second})
 	require.NoError(t, err)
 	t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
 	require.NoError(t, client.Delete(t.Context(), "key", nil))

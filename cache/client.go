@@ -38,7 +38,7 @@ type ClientOptions struct {
 }
 
 // Client accesses Runtime Cache and may be shared by goroutines.
-// Construct it with NewFromEnv. A nil or zero Client is not usable: its
+// Construct it with New. A nil or zero Client is not usable: its
 // methods return an error.
 type Client struct {
 	endpoint   string
@@ -53,8 +53,8 @@ type Client struct {
 // ErrNotFound reports a missing or non-fresh cache entry.
 var ErrNotFound = errors.New("runtime cache entry not found")
 
-// errNotInitialized reports a Client that NewFromEnv did not create.
-var errNotInitialized = errors.New("client is not initialized: create it with NewFromEnv")
+// errNotInitialized reports a Client that New did not create.
+var errNotInitialized = errors.New("client is not initialized: create it with New")
 
 // ValidationError identifies invalid configuration or operation input.
 type ValidationError struct {
@@ -85,11 +85,11 @@ func newValidationError(parameter, problem string) *ValidationError {
 	return &ValidationError{Parameter: parameter, Message: parameter + " " + problem}
 }
 
-// NewFromEnv reads RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS once.
+// New reads RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS once.
 // The latter must be a JSON object of strings; {} is valid for Hive's credential
 // injection. Missing, invalid, or disabled configuration returns an error.
 // There is no process-local fallback and no sc-* request-header support.
-func NewFromEnv(options *ClientOptions) (*Client, error) {
+func New(options *ClientOptions) (*Client, error) {
 	if os.Getenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE") == "true" {
 		return nil, newValidationError("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "is true, which disables Runtime Cache")
 	}

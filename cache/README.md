@@ -8,7 +8,7 @@ go get github.com/vercel/vercel-go/cache
 
 ## Configuration
 
-`NewFromEnv` reads the configuration supplied by your runtime:
+`New` reads the configuration supplied by your runtime:
 
 - `RUNTIME_CACHE_ENDPOINT`: the Runtime Cache endpoint URL.
 - `RUNTIME_CACHE_HEADERS`: a JSON object of HTTP headers. Use an empty object (`{}`) when the platform supplies authentication on outbound requests; otherwise use the headers supplied for your endpoint.
@@ -20,7 +20,7 @@ Runtime Cache must be enabled and configured for your runtime. Installing this p
 Create a client once for the process; it can be shared by goroutines:
 
 ```go
-client, err := cache.NewFromEnv(&cache.ClientOptions{Namespace: "products"})
+client, err := cache.New(&cache.ClientOptions{Namespace: "products"})
 if err != nil {
     return err
 }
