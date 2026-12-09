@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -30,8 +31,9 @@ func (m *mockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	m.t.Helper()
 
 	// Like http.Transport, fail a request whose context is already done.
-	if err := req.Context().Err(); err != nil {
-		return nil, err
+	err := req.Context().Err()
+	if err != nil {
+		return nil, fmt.Errorf("request context: %w", err)
 	}
 
 	m.mu.Lock()
@@ -237,21 +239,20 @@ func TestHashAndEscaping(t *testing.T) {
 	transport.assertDone()
 }
 
-// contextBody blocks reads until ctx is done, like a response body that
-// stalls until the request is canceled.
-type contextBody struct{ ctx context.Context }
+type readerFunc func([]byte) (int, error)
 
-func (b contextBody) Read([]byte) (int, error) {
-	<-b.ctx.Done()
-	return 0, b.ctx.Err()
-}
-
-func (contextBody) Close() error { return nil }
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestCancellationAndBodyTimeout(t *testing.T) {
 	client, transport := newMockClient(t, &ClientOptions{Timeout: 30 * time.Millisecond}, func(req *http.Request) *http.Response {
+		// The body stalls until the request is canceled, so reading it runs
+		// into the client's timeout.
+		ctx := req.Context()
 		response := mockResponse(http.StatusOK, "", freshHeaders())
-		response.Body = contextBody{ctx: req.Context()}
+		response.Body = io.NopCloser(readerFunc(func([]byte) (int, error) {
+			<-ctx.Done()
+			return 0, fmt.Errorf("reading body: %w", ctx.Err())
+		}))
 		return response
 	})
 	_, err := client.Get(t.Context(), "key", nil)
@@ -288,7 +289,7 @@ func TestDefaultHTTPClient(t *testing.T) {
 	original := *http.DefaultClient
 	t.Cleanup(func() { *http.DefaultClient = original })
 	var used bool
-	http.DefaultClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	http.DefaultClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
 		used = true
 		return mockResponse(http.StatusOK, "", nil), nil
 	})
