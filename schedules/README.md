@@ -3,13 +3,23 @@
 `github.com/vercel/vercel-go/schedules` reads the details of a [Vercel Schedules](https://vercel.com/docs/schedules) run inside a schedule command: which schedule started it, the run's execution ID, and when it was scheduled.  
 It's the Go counterpart of `ScheduleMetadata` in the JavaScript [`@vercel/schedules`](https://vercel.com/docs/schedules/sdk) package.
 
+See the [reference on pkg.go.dev](https://pkg.go.dev/github.com/vercel/vercel-go/schedules) for the full API documentation.
+
+## Install
+
 ```sh
 go get github.com/vercel/vercel-go/schedules
 ```
 
+The package requires Go 1.25 or newer.
+
+```go
+import "github.com/vercel/vercel-go/schedules"
+```
+
 ## Run a Go program on a schedule
 
-A schedule with `run` builds an image from the Dockerfile at `entrypoint`, using `root` as the build context. Each time the schedule fires, Vercel runs the command in that image:
+A schedule with `run` builds an image from the Dockerfile at `entrypoint`, using `root` as the build context. Each time the schedule runs, Vercel runs the command in that image:
 
 ```json
 {
