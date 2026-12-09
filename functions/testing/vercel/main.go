@@ -1,6 +1,8 @@
 // Command vercel is a small HTTP API that shows vercel-go/functions in a Vercel Function
 //
 // GET / reports the deployment that served the request and the client that sent it. Run it locally with `PORT=3000 go run .`, where Vercel's system environment variables and proxy headers are absent, so most fields are empty and the client region is dev1
+//
+// GET /wait-until responds immediately and keeps the invocation active while a background task runs, which logs when it finishes. Locally, the task still runs, but nothing holds the process
 package main
 
 import (
@@ -18,9 +20,13 @@ import (
 // headerTimeout bounds how long a client may take to send its request headers
 const headerTimeout = 10 * time.Second
 
+// backgroundWork is how long the /wait-until task runs after the response is sent
+const backgroundWork = 3 * time.Second
+
 func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", describe)
+	mux.HandleFunc("GET /wait-until", scheduleWork)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -30,7 +36,7 @@ func main() {
 	// Vercel routes traffic to the port it assigns through the environment
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           withHeaders(mux),
+		Handler:           functions.Handler(withHeaders(mux)),
 		ReadHeaderTimeout: headerTimeout,
 	}
 	log.Fatal(server.ListenAndServe())
@@ -61,6 +67,28 @@ func describe(w http.ResponseWriter, r *http.Request) {
 		},
 		"client": client,
 	})
+}
+
+// scheduleWork responds before its background task finishes, then logs how long the task took
+func scheduleWork(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	functions.WaitUntil(r.Context(), func(ctx context.Context) {
+		timer := time.NewTimer(backgroundWork)
+		defer timer.Stop()
+
+		select {
+		case <-timer.C:
+			log.Printf("background task finished after %s", time.Since(started).Round(time.Millisecond))
+		case <-ctx.Done():
+			log.Printf("background task stopped after %s: %v", time.Since(started).Round(time.Millisecond), ctx.Err())
+		}
+	})
+
+	response := map[string]any{"scheduled": true}
+	if deadline, ok := functions.Deadline(r.Context()); ok {
+		response["deadline"] = deadline.UTC().Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusAccepted, response)
 }
 
 // describeClient reads the headers withHeaders stored, as code below the HTTP handler would
