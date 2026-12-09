@@ -5,6 +5,7 @@ This repository contains a Go SDK for interacting with Vercel services. Currentl
 - [`github.com/vercel/vercel-go/blob`](/blob/README.md) stores and retrieves objects with Vercel Blob
 - [`github.com/vercel/vercel-go/cache`](/cache/README.md) reads and writes JSON values in Vercel Runtime Cache
 - [`github.com/vercel/vercel-go/functions`](/functions/README.md) reads deployment metadata and request headers, and keeps invocations active for background work
+- [`github.com/vercel/vercel-go/schedules`](/schedules/README.md) reads the details of a Vercel Schedules run inside a schedule command
 
 ## Develop
 
