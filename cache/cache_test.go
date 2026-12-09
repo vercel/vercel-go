@@ -4,54 +4,137 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// Handlers run outside the test goroutine, so they use assert instead of require.
-func testClient(t *testing.T, handler http.HandlerFunc, opts *ClientOptions) *Client {
+const testEndpoint = "https://cache.test/v1/suspense-cache/"
+
+// mockTransport answers each request with the next handler. http.Client calls
+// RoundTrip on the goroutine that sends the request, so handlers can use
+// require as long as requests come from the goroutine of the test that
+// created the transport, not from a subtest or another goroutine.
+type mockTransport struct {
+	t        *testing.T
+	mu       sync.Mutex
+	handlers []func(*http.Request) *http.Response
+	calls    int
+}
+
+func (m *mockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	m.t.Helper()
+
+	// Like http.Transport, fail a request whose context is already done.
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	require.Less(m.t, m.calls, len(m.handlers), "unexpected request %s %s", req.Method, req.URL)
+
+	handler := m.handlers[m.calls]
+	m.calls++
+	return handler(req), nil
+}
+
+func (m *mockTransport) assertDone() {
+	m.t.Helper()
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	require.Equal(m.t, len(m.handlers), m.calls)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// setTestEnvironment configures New for testEndpoint with no runtime headers.
+func setTestEnvironment(t *testing.T) {
 	t.Helper()
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	t.Setenv("RUNTIME_CACHE_ENDPOINT", server.URL+"/v1/suspense-cache/")
+
+	t.Setenv("RUNTIME_CACHE_ENDPOINT", testEndpoint)
 	t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "")
 	t.Setenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "")
-	client, err := New(opts)
+}
+
+// newMockClient creates a client whose requests go to handlers, in order. A
+// request beyond the last handler fails the test.
+func newMockClient(t *testing.T, options *ClientOptions, handlers ...func(*http.Request) *http.Response) (*Client, *mockTransport) {
+	t.Helper()
+
+	setTestEnvironment(t)
+	transport := &mockTransport{t: t, handlers: handlers}
+	var opts ClientOptions
+	if options != nil {
+		opts = *options
+	}
+	opts.HTTPClient = &http.Client{Transport: transport}
+	client, err := New(&opts)
 	require.NoError(t, err)
-	return client
+
+	return client, transport
+}
+
+func mockResponse(statusCode int, body string, headers http.Header) *http.Response {
+	if headers == nil {
+		headers = http.Header{}
+	}
+
+	return &http.Response{
+		StatusCode: statusCode,
+		Status:     http.StatusText(statusCode),
+		Header:     headers,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func freshHeaders() http.Header {
+	return http.Header{"X-Vercel-Cache-State": {"fresh"}}
 }
 
 func TestProtocol(t *testing.T) {
-	var methods []string
-	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		methods = append(methods, r.Method)
-		assert.Empty(t, r.Header.Get("Authorization"), "client supplied a credential in Hive mode")
-		if strings.HasSuffix(r.URL.Path, "/revalidate") {
-			assert.Equal(t, "a&b,c?d", r.URL.Query().Get("tags"))
-			return
-		}
-		assert.Equal(t, "/v1/suspense-cache/ns$2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683", r.URL.Path)
-		switch r.Method {
-		case http.MethodPost:
-			body, err := io.ReadAll(r.Body)
-			assert.NoError(t, err)
-			assert.Equal(t, `{"value":42}`, string(body))
+	const itemPath = "/v1/suspense-cache/ns$2c70e12b7a0646f92279f427c7b38e7334d8e5389cff167a1dc30e73f826b683"
+	client, transport := newMockClient(t, &ClientOptions{Namespace: "ns"},
+		func(req *http.Request) *http.Response {
+			require.Equal(t, http.MethodPost, req.Method)
+			require.Equal(t, itemPath, req.URL.Path)
+			require.Empty(t, req.Header.Get("Authorization"), "client supplied a credential in Hive mode")
+			body, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			require.Equal(t, `{"value":42}`, string(body))
 			for k, want := range map[string]string{"X-Vercel-Revalidate": "60", "X-Vercel-Cache-Tags": "a&b,c?d", "X-Vercel-Cache-Item-Name": "display", "Content-Type": "application/json"} {
-				assert.Equal(t, want, r.Header.Get(k), k)
+				require.Equal(t, want, req.Header.Get(k), k)
 			}
-		case http.MethodGet:
-			w.Header().Set("X-Vercel-Cache-State", "fresh")
-			_, _ = io.WriteString(w, `{"value":42}`)
-		}
-	}, &ClientOptions{Namespace: "ns"})
+			return mockResponse(http.StatusOK, "", nil)
+		},
+		func(req *http.Request) *http.Response {
+			require.Equal(t, http.MethodGet, req.Method)
+			require.Equal(t, itemPath, req.URL.Path)
+			require.Empty(t, req.Header.Get("Authorization"), "client supplied a credential in Hive mode")
+			return mockResponse(http.StatusOK, `{"value":42}`, freshHeaders())
+		},
+		func(req *http.Request) *http.Response {
+			require.Equal(t, http.MethodDelete, req.Method)
+			require.Equal(t, itemPath, req.URL.Path)
+			require.Empty(t, req.Header.Get("Authorization"), "client supplied a credential in Hive mode")
+			return mockResponse(http.StatusOK, "", nil)
+		},
+		func(req *http.Request) *http.Response {
+			require.Equal(t, http.MethodPost, req.Method)
+			require.Equal(t, "/v1/suspense-cache/revalidate", req.URL.Path)
+			require.Equal(t, "a&b,c?d", req.URL.Query().Get("tags"))
+			require.Empty(t, req.Header.Get("Authorization"), "client supplied a credential in Hive mode")
+			return mockResponse(http.StatusOK, "", nil)
+		},
+	)
 	err := client.Set(t.Context(), "key", map[string]int{"value": 42}, &SetOptions{TTLSeconds: 60, Tags: []string{"a&b", "c?d"}, Name: "display"})
 	require.NoError(t, err)
 	result, err := client.Get(t.Context(), "key", nil)
@@ -59,7 +142,7 @@ func TestProtocol(t *testing.T) {
 	require.Equal(t, `{"value":42}`, string(result.Data))
 	require.NoError(t, client.Delete(t.Context(), "key", nil))
 	require.NoError(t, client.ExpireTag(t.Context(), []string{"a&b", "c?d"}, nil))
-	require.Equal(t, []string{http.MethodPost, http.MethodGet, http.MethodDelete, http.MethodPost}, methods)
+	transport.assertDone()
 }
 
 func TestGetStates(t *testing.T) {
@@ -78,11 +161,9 @@ func TestGetStates(t *testing.T) {
 		{"trailing JSON", "fresh", `{} {}`, 200, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("X-Vercel-Cache-State", tc.state)
-				w.WriteHeader(tc.status)
-				_, _ = io.WriteString(w, tc.body)
-			}, nil)
+			client, transport := newMockClient(t, nil, func(*http.Request) *http.Response {
+				return mockResponse(tc.status, tc.body, http.Header{"X-Vercel-Cache-State": {tc.state}})
+			})
 			result, err := client.Get(t.Context(), "key", nil)
 			switch {
 			case tc.miss:
@@ -100,6 +181,7 @@ func TestGetStates(t *testing.T) {
 				require.Equal(t, http.StatusServiceUnavailable, apiErr.StatusCode)
 				require.NotContains(t, err.Error(), "secret")
 			}
+			transport.assertDone()
 		})
 	}
 }
@@ -115,10 +197,7 @@ func TestConfiguration(t *testing.T) {
 		{"RUNTIME_CACHE_DISABLE_BUILD_CACHE", "true"},
 	} {
 		t.Run(tc.field+tc.value, func(t *testing.T) {
-			t.Setenv("RUNTIME_CACHE_ENDPOINT", "https://cache.test/v1/suspense-cache/")
-			t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
-			t.Setenv("RUNTIME_CACHE_TIMEOUT", "")
-			t.Setenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "")
+			setTestEnvironment(t)
 			t.Setenv(tc.field, tc.value)
 			_, err := New(nil)
 			var validation *ValidationError
@@ -143,10 +222,11 @@ func TestHashAndEscaping(t *testing.T) {
 		seen[defaultKeyHash("key-"+strconv.Itoa(i))] = struct{}{}
 	}
 	require.Len(t, seen, 100_000)
-	client := testClient(t, func(_ http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/v1/suspense-cache/a%2Fb%3Fc%23d", r.URL.EscapedPath())
-		assert.Empty(t, r.URL.RawQuery)
-	}, &ClientOptions{KeyHashFunction: func(s string) string { return s }})
+	client, transport := newMockClient(t, &ClientOptions{KeyHashFunction: func(s string) string { return s }}, func(req *http.Request) *http.Response {
+		require.Equal(t, "/v1/suspense-cache/a%2Fb%3Fc%23d", req.URL.EscapedPath())
+		require.Empty(t, req.URL.RawQuery)
+		return mockResponse(http.StatusOK, "", nil)
+	})
 	require.NoError(t, client.Delete(t.Context(), "a/b?c#d", nil))
 	// "a\xed\xa0\x80b" encodes a lone surrogate. JS hashes one as U+FFFD, but it
 	// is invalid UTF-8 in Go, so the client rejects it like any invalid key.
@@ -154,55 +234,66 @@ func TestHashAndEscaping(t *testing.T) {
 		var validation *ValidationError
 		require.ErrorAs(t, client.Delete(t.Context(), key, nil), &validation, "accepted key %q", key)
 	}
+	transport.assertDone()
 }
 
+// contextBody blocks reads until ctx is done, like a response body that
+// stalls until the request is canceled.
+type contextBody struct{ ctx context.Context }
+
+func (b contextBody) Read([]byte) (int, error) {
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func (contextBody) Close() error { return nil }
+
 func TestCancellationAndBodyTimeout(t *testing.T) {
-	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Vercel-Cache-State", "fresh")
-		w.WriteHeader(http.StatusOK)
-		flusher, ok := w.(http.Flusher)
-		if !assert.True(t, ok, "missing Flusher") {
-			return
-		}
-		flusher.Flush()
-		<-r.Context().Done()
-	}, &ClientOptions{Timeout: 30 * time.Millisecond})
+	client, transport := newMockClient(t, &ClientOptions{Timeout: 30 * time.Millisecond}, func(req *http.Request) *http.Response {
+		response := mockResponse(http.StatusOK, "", freshHeaders())
+		response.Body = contextBody{ctx: req.Context()}
+		return response
+	})
 	_, err := client.Get(t.Context(), "key", nil)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	require.ErrorIs(t, client.Delete(ctx, "key", nil), context.Canceled)
+	transport.assertDone()
 }
 
 func TestRedirectAndOptionsCopy(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { assert.Fail(t, "redirect followed") }))
-	defer target.Close()
-	original := &http.Client{}
+	setTestEnvironment(t)
+	// A followed redirect would be a second request, which fails the test.
+	transport := &mockTransport{t: t, handlers: []func(*http.Request) *http.Response{
+		func(req *http.Request) *http.Response {
+			require.Contains(t, req.URL.Path, "before$", "options mutated")
+			return mockResponse(http.StatusTemporaryRedirect, "", http.Header{"Location": {"https://elsewhere.test/"}})
+		},
+	}}
+	original := &http.Client{Transport: transport}
 	opts := &ClientOptions{HTTPClient: original, Namespace: "before"}
-	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Contains(t, r.URL.Path, "before$", "options mutated")
-		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
-	}, opts)
+	client, err := New(opts)
+	require.NoError(t, err)
 	opts.Namespace = "after"
 	require.Nil(t, original.CheckRedirect, "mutated caller's HTTP client")
 	var apiErr *APIError
 	require.ErrorAs(t, client.Delete(t.Context(), "key", nil), &apiErr)
 	require.Equal(t, http.StatusTemporaryRedirect, apiErr.StatusCode)
+	transport.assertDone()
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
 func TestDefaultHTTPClient(t *testing.T) {
+	setTestEnvironment(t)
 	original := *http.DefaultClient
 	t.Cleanup(func() { *http.DefaultClient = original })
 	var used bool
 	http.DefaultClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		used = true
-		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
+		return mockResponse(http.StatusOK, "", nil), nil
 	})
-	client := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "bypassed http.DefaultClient") }, nil)
+	client, err := New(nil)
+	require.NoError(t, err)
 	require.Nil(t, http.DefaultClient.CheckRedirect, "mutated http.DefaultClient")
 	require.NoError(t, client.Delete(t.Context(), "key", nil))
 	require.True(t, used, "did not use http.DefaultClient")
@@ -223,46 +314,59 @@ func TestUninitializedClient(t *testing.T) {
 }
 
 func TestConcurrentUseAndEnvironmentSnapshot(t *testing.T) {
-	client := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Vercel-Cache-State", "fresh")
-		_, _ = io.WriteString(w, `42`)
-	}, nil)
+	setTestEnvironment(t)
+	// Requests come from several goroutines, so the transport makes no
+	// assertions; the test goroutine checks the results.
+	client, err := New(&ClientOptions{HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return mockResponse(http.StatusOK, `42`, freshHeaders()), nil
+	})}})
+	require.NoError(t, err)
 	t.Setenv("RUNTIME_CACHE_ENDPOINT", "invalid")
 	t.Setenv("RUNTIME_CACHE_HEADERS", "invalid")
+	errs := make([]error, 10)
 	var wg sync.WaitGroup
-	for range 10 {
+	for i := range errs {
 		wg.Go(func() {
-			_, err := client.Get(t.Context(), "key", nil)
-			assert.NoError(t, err)
+			_, errs[i] = client.Get(t.Context(), "key", nil)
 		})
 	}
 	wg.Wait()
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
 }
 
 func TestInvalidSetAndTags(t *testing.T) {
-	client := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "unexpected request") }, nil)
+	client, transport := newMockClient(t, nil)
 	for _, opts := range []*SetOptions{{TTLSeconds: -1}, {Tags: []string{"a,b"}}, {Tags: []string{""}}, {Tags: []string{" x"}}, {Name: "\r\n"}} {
 		var validation *ValidationError
 		require.ErrorAs(t, client.Set(t.Context(), "key", 42, opts), &validation, "%+v", opts)
 	}
 	require.Error(t, client.Set(t.Context(), "key", make(chan int), nil), "accepted non-JSON value")
 	require.Error(t, client.ExpireTag(t.Context(), nil, nil), "accepted empty tags")
+	transport.assertDone()
 }
 
 func TestRuntimeHeadersAndTimeoutOverride(t *testing.T) {
-	testClient(t, func(_ http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "route", r.Header.Get("X-Runtime-Routing"))
-	}, nil)
+	setTestEnvironment(t)
 	t.Setenv("RUNTIME_CACHE_HEADERS", `{"x-runtime-routing":"route"}`)
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "invalid")
-	client, err := New(&ClientOptions{Timeout: time.Second})
+	transport := &mockTransport{t: t, handlers: []func(*http.Request) *http.Response{
+		func(req *http.Request) *http.Response {
+			require.Equal(t, "route", req.Header.Get("X-Runtime-Routing"))
+			return mockResponse(http.StatusOK, "", nil)
+		},
+	}}
+	client, err := New(&ClientOptions{Timeout: time.Second, HTTPClient: &http.Client{Transport: transport}})
 	require.NoError(t, err)
 	t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
 	require.NoError(t, client.Delete(t.Context(), "key", nil))
+	transport.assertDone()
 }
 
 func TestWriteStatuses(t *testing.T) {
-	client := testClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }, nil)
+	forbidden := func(*http.Request) *http.Response { return mockResponse(http.StatusForbidden, "", nil) }
+	client, transport := newMockClient(t, nil, forbidden, forbidden, forbidden)
 	for name, err := range map[string]error{
 		"set":       client.Set(t.Context(), "key", 42, nil),
 		"delete":    client.Delete(t.Context(), "key", nil),
@@ -273,4 +377,5 @@ func TestWriteStatuses(t *testing.T) {
 		require.Equal(t, name, apiErr.Operation)
 		require.Equal(t, http.StatusForbidden, apiErr.StatusCode, name)
 	}
+	transport.assertDone()
 }

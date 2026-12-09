@@ -7,15 +7,16 @@ import (
 	"os"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestReservedItemKeys(t *testing.T) {
 	reserved := []string{"revalidate", "invalidate", "areTagsTouched", "mostRecentTagExpiration", "x-size", "x-tags:", "x-tags:metadata"}
-	client := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "reserved key reached HTTP server") }, &ClientOptions{KeyHashFunction: func(key string) string { return key }})
 	for _, key := range reserved {
 		t.Run(key, func(t *testing.T) {
+			// Each subtest has its own client: the transport fails the test it
+			// was created with, which must be the one sending the request.
+			client, transport := newMockClient(t, &ClientOptions{KeyHashFunction: func(key string) string { return key }})
 			_, getErr := client.Get(t.Context(), key, nil)
 			for operation, err := range map[string]error{
 				"get":    getErr,
@@ -26,19 +27,19 @@ func TestReservedItemKeys(t *testing.T) {
 				require.ErrorAs(t, err, &validation, operation)
 				require.Equal(t, "key", validation.Parameter, operation)
 			}
+			transport.assertDone()
 		})
 	}
 }
 
 func TestReservedKeysAfterTransformation(t *testing.T) {
-	client := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "unexpected request") }, nil)
+	client, _ := newMockClient(t, nil)
 	for _, key := range []string{"revalidate", "invalidate", "areTagsTouched", "mostRecentTagExpiration", "x-size", "x-tags:", "x-tags:metadata"} {
 		// The original name is harmless with the default hash.
 		_, err := client.itemURL(key)
 		require.NoError(t, err, "default hash of %q", key)
 		// It is also harmless when a namespace prefixes an identity hash.
-		namespaced, err := New(&ClientOptions{Namespace: "app", KeyHashFunction: func(key string) string { return key }})
-		require.NoError(t, err)
+		namespaced, _ := newMockClient(t, &ClientOptions{Namespace: "app", KeyHashFunction: func(key string) string { return key }})
 		target, err := namespaced.itemURL(key)
 		require.NoError(t, err, "namespaced %q", key)
 		require.Equal(t, client.endpoint+url.PathEscape("app$"+key), target)
@@ -48,8 +49,7 @@ func TestReservedKeysAfterTransformation(t *testing.T) {
 		{Namespace: "x", NamespaceSeparator: "-", KeyHashFunction: func(string) string { return "size" }},
 		{Namespace: "x-tags", NamespaceSeparator: ":", KeyHashFunction: func(string) string { return "metadata" }},
 	} {
-		transformed, err := New(&opts)
-		require.NoError(t, err)
+		transformed, transport := newMockClient(t, &opts)
 		_, getErr := transformed.Get(t.Context(), "ordinary", nil)
 		for operation, err := range map[string]error{
 			"get":    getErr,
@@ -59,6 +59,7 @@ func TestReservedKeysAfterTransformation(t *testing.T) {
 			var validation *ValidationError
 			require.ErrorAs(t, err, &validation, "%s accepted reserved transformed key", operation)
 		}
+		transport.assertDone()
 	}
 }
 
@@ -76,21 +77,22 @@ func TestWireKeyConformance(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &vectors))
 	require.NotEmpty(t, vectors)
-	base := testClient(t, func(http.ResponseWriter, *http.Request) { assert.Fail(t, "unexpected HTTP request") }, nil)
 	for _, vector := range vectors {
-		client, err := New(&ClientOptions{Namespace: vector.Namespace, NamespaceSeparator: vector.Separator})
-		require.NoError(t, err)
+		client, _ := newMockClient(t, &ClientOptions{Namespace: vector.Namespace, NamespaceSeparator: vector.Separator})
 		target, err := client.itemURL(vector.Key)
 		require.NoError(t, err, "%+v", vector)
-		require.Equal(t, base.endpoint+url.PathEscape(vector.Wire), target, "%+v", vector)
+		require.Equal(t, testEndpoint+url.PathEscape(vector.Wire), target, "%+v", vector)
 	}
 }
 
 func TestSetDefaultName(t *testing.T) {
-	client := testClient(t, func(_ http.ResponseWriter, r *http.Request) {
-		assert.NotContains(t, r.Header, "X-Vercel-Cache-Item-Name", "empty Name should omit display name")
-	}, nil)
+	withoutName := func(req *http.Request) *http.Response {
+		require.NotContains(t, req.Header, "X-Vercel-Cache-Item-Name", "empty Name should omit display name")
+		return mockResponse(http.StatusOK, "", nil)
+	}
+	client, transport := newMockClient(t, nil, withoutName, withoutName)
 	for _, options := range []*SetOptions{nil, {}} {
 		require.NoError(t, client.Set(t.Context(), "original key", 42, options))
 	}
+	transport.assertDone()
 }
