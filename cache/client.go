@@ -1,6 +1,4 @@
-// Package cache provides JSON access to Vercel Runtime Cache through the
-// endpoint configured by the runtime. In Hive, the egress proxy injects the
-// credential; this package does not read request headers or mint tokens.
+// Package cache reads and writes JSON values in Vercel Runtime Cache.
 package cache
 
 import (
@@ -32,8 +30,8 @@ type ClientOptions struct {
 	// RUNTIME_CACHE_TIMEOUT (milliseconds), or 500 milliseconds when unset.
 	Timeout time.Duration
 	// HTTPClient defaults to http.DefaultClient. Either is copied at
-	// construction. Redirects are disabled to keep runtime headers on their
-	// configured endpoint. Its transport must support concurrent use.
+	// construction. Redirects are disabled so that requests stay on the
+	// Runtime Cache endpoint. Its transport must support concurrent use.
 	HTTPClient *http.Client
 }
 
@@ -85,10 +83,7 @@ func newValidationError(parameter, problem string) *ValidationError {
 	return &ValidationError{Parameter: parameter, Message: parameter + " " + problem}
 }
 
-// New reads RUNTIME_CACHE_ENDPOINT and RUNTIME_CACHE_HEADERS once.
-// The latter must be a JSON object of strings; {} is valid for Hive's credential
-// injection. Missing, invalid, or disabled configuration returns an error.
-// There is no process-local fallback and no sc-* request-header support.
+// New creates a client. It returns an error when Runtime Cache is unavailable.
 func New(options *ClientOptions) (*Client, error) {
 	if os.Getenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE") == "true" {
 		return nil, newValidationError("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "is true, which disables Runtime Cache")
@@ -192,7 +187,6 @@ func validHeaderValue(s string) bool {
 }
 
 // defaultKeyHash returns the lowercase hex SHA-256 of the key's UTF-8 bytes.
-// Callers reject invalid UTF-8 first, so no U+FFFD replacement is needed.
 func defaultKeyHash(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
