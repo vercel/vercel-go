@@ -68,7 +68,7 @@ func TestGetTokenWithoutAToken(t *testing.T) {
 	require.ErrorIs(t, err, oidc.ErrNoToken)
 }
 
-// A function has no file until the platform writes its first token, and the environment token must not stand in for it
+// A missing token file is an error, and the environment token must not stand in for it
 func TestGetTokenDoesNotFallBackWhenTheFileIsMissing(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("VERCEL_OIDC_TOKEN", jwt(time.Now().Add(time.Hour)))
