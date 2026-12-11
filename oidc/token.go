@@ -71,22 +71,33 @@ func readToken() (string, string, error) {
 	return token, tokenFileEnvironment, nil
 }
 
+// maxExpiry is the last second of the year 9999, the latest time that formats as RFC 3339
+const maxExpiry = 253402300799
+
 // expiry returns the time in the exp claim of a JWT, or the zero time when it has none
+// An exp before 1970 is reported as 1970, and one after the year 9999 as the end of that year
 //
 // The signature is not verified: the token comes from the platform, and the services it is sent to verify it
 func expiry(token string) (time.Time, error) {
-	segments := strings.Split(token, ".")
-	if len(segments) != 3 {
+	// A signed JWT has exactly three segments, and the payload is the second
+	_, rest, ok := strings.Cut(token, ".")
+	if !ok {
 		return time.Time{}, errors.New("not a JWT")
 	}
 
-	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(segments[1], "="))
+	encodedPayload, signature, ok := strings.Cut(rest, ".")
+	if !ok || strings.Contains(signature, ".") {
+		return time.Time{}, errors.New("not a JWT")
+	}
+
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(encodedPayload, "="))
 	if err != nil {
 		return time.Time{}, fmt.Errorf("decode payload: %w", err)
 	}
 
+	// A pointer tells a token with no exp claim from one whose exp is zero
 	var claims struct {
-		Exp float64 `json:"exp"`
+		Exp *float64 `json:"exp"`
 	}
 
 	err = json.Unmarshal(payload, &claims)
@@ -94,9 +105,13 @@ func expiry(token string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("decode payload: %w", err)
 	}
 
-	if claims.Exp == 0 {
+	if claims.Exp == nil {
 		return time.Time{}, nil
 	}
 
-	return time.Unix(int64(claims.Exp), 0), nil
+	// The value is clamped before the conversion, because one that overflows has an implementation-specific result
+	seconds := min(max(*claims.Exp, 0), maxExpiry)
+
+	// The fraction of a second is dropped
+	return time.Unix(int64(seconds), 0), nil
 }

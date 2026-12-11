@@ -17,8 +17,10 @@ import (
 )
 
 func jwt(expiresAt time.Time) string {
-	payload := fmt.Sprintf(`{"exp":%d}`, expiresAt.Unix())
+	return jwtWithPayload(fmt.Sprintf(`{"exp":%d}`, expiresAt.Unix()))
+}
 
+func jwtWithPayload(payload string) string {
 	return "header." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".signature"
 }
 
@@ -77,14 +79,40 @@ func TestGetTokenDoesNotFallBackWhenTheFileIsMissing(t *testing.T) {
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
+func TestGetTokenAcceptsAnyNumericExpiry(t *testing.T) {
+	inAnHour := time.Now().Add(time.Hour).Unix()
+
+	tests := map[string]string{
+		"no exp":               `{}`,
+		"fraction of a second": fmt.Sprintf(`{"exp":%d.5}`, inAnHour),
+		"exponent":             fmt.Sprintf(`{"exp":%d0e-1}`, inAnHour),
+		"after the year 9999":  `{"exp":1e19}`,
+	}
+
+	for name, payload := range tests {
+		t.Run(name, func(t *testing.T) {
+			want := jwtWithPayload(payload)
+			t.Setenv("VERCEL_OIDC_TOKEN_FILE", writeTokenFile(t, want))
+
+			got, err := oidc.GetToken(context.Background(), nil)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
 func TestGetTokenRejectsUnusableTokens(t *testing.T) {
 	tests := map[string]struct {
 		content string
 		want    string
 	}{
-		"empty file": {content: "\n", want: "empty file"},
-		"expired":    {content: jwt(time.Now().Add(-time.Minute)), want: "expired at"},
-		"not a JWT":  {content: "token", want: "malformed"},
+		"empty file":       {content: "\n", want: "empty file"},
+		"expired":          {content: jwt(time.Now().Add(-time.Minute)), want: "expired at"},
+		"not a JWT":        {content: "token", want: "malformed"},
+		"four segments":    {content: jwt(time.Now().Add(time.Hour)) + ".extra", want: "malformed"},
+		"exp is zero":      {content: jwtWithPayload(`{"exp":0}`), want: "expired at 1970-01-01T00:00:00Z"},
+		"exp before 1970":  {content: jwtWithPayload(`{"exp":-1e19}`), want: "expired at 1970-01-01T00:00:00Z"},
+		"exp not a number": {content: jwtWithPayload(`{"exp":"soon"}`), want: "malformed"},
 	}
 
 	for name, test := range tests {
