@@ -1,0 +1,44 @@
+name: CI - oidc
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ./oidc
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: oidc/go.mod
+          cache-dependency-path: oidc/go.sum
+
+      - name: Read golangci-lint version
+        working-directory: './'
+        run: |
+          echo "GOLANGCI_LINT_VERSION=$(cat .golangci-lint-version)" >> $GITHUB_ENV
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          working-directory: oidc
+
+      - name: Run tests
+        run: |
+          go test -race ./...
