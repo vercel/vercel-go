@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vercel/vercel-go/oidc"
 )
 
 // ClientOptions configures a client. Its zero value selects all defaults.
@@ -27,12 +29,17 @@ type ClientOptions struct {
 	// KeyHashFunction defaults to the lowercase hex SHA-256 of the key's UTF-8
 	// bytes. A custom function must be safe for concurrent use.
 	KeyHashFunction func(string) string
-	// Timeout covers each request including reading its body. Zero uses
-	// RUNTIME_CACHE_TIMEOUT (milliseconds), or 500 milliseconds when unset.
+	// Timeout covers each operation: sending its request, reading the response
+	// body, and before that, waiting for a credential when the client has to
+	// obtain one. Zero uses RUNTIME_CACHE_TIMEOUT (milliseconds), or 500
+	// milliseconds when unset.
 	Timeout time.Duration
 	// HTTPClient defaults to http.DefaultClient. Either is copied at
 	// construction. Redirects are disabled so that requests stay on the
 	// Runtime Cache endpoint. Its transport must support concurrent use.
+	//
+	// A client that authenticates with the Vercel OIDC token of the workload
+	// also sends its token exchange requests, to oidc.vercel.com, with it.
 	HTTPClient *http.Client
 }
 
@@ -47,6 +54,9 @@ type Client struct {
 	hash       func(string) string
 	timeout    time.Duration
 	httpClient *http.Client
+	// credential authenticates each request as the workload. It is nil when
+	// the environment configures the request headers instead.
+	credential *workloadCredential
 }
 
 // ErrNotFound reports a missing or non-fresh cache entry.
@@ -97,24 +107,25 @@ func New(options *ClientOptions) (*Client, error) {
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
 		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must not contain user info, a query, or a fragment")
 	}
-	// Decode values separately: encoding/json accepts null into a string, but
-	// runtime headers must contain actual strings.
-	var raw map[string]json.RawMessage
-	err = json.Unmarshal([]byte(os.Getenv("RUNTIME_CACHE_HEADERS")), &raw)
-	if err != nil || raw == nil {
-		return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
-	}
-	headers := make(http.Header, len(raw))
-	for name, value := range raw {
-		var s string
-		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &s) != nil || !validHeaderName(name) || !validHeaderValue(s) {
-			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
+	// The environment either configures the headers of every request, which
+	// say how it is authenticated, or leaves the client to authenticate as the
+	// workload.
+	headers := make(http.Header)
+	var credential *workloadCredential
+	if encoded := os.Getenv("RUNTIME_CACHE_HEADERS"); encoded != "" {
+		headers, err = parseHeaders(encoded)
+		if err != nil {
+			return nil, err
 		}
-		canonical := http.CanonicalHeaderKey(name)
-		if _, exists := headers[canonical]; exists {
-			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
+	} else {
+		// Only a workload with no token at all is rejected here. A token that
+		// can't be read yet, or has expired, may be in place by the time of
+		// the first operation, which reports it otherwise.
+		_, err = oidc.GetToken(context.Background(), nil)
+		if errors.Is(err, oidc.ErrNoToken) {
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "is not set, and no Vercel OIDC token is available to authenticate with instead")
 		}
-		headers.Set(name, s)
+		credential = new(workloadCredential)
 	}
 	var opts ClientOptions
 	if options != nil {
@@ -154,6 +165,9 @@ func New(options *ClientOptions) (*Client, error) {
 	client := new(http.Client)
 	*client = *base
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if credential != nil {
+		credential.httpClient = client
+	}
 	return &Client{
 		endpoint:   strings.TrimRight(endpoint, "/") + "/",
 		headers:    headers,
@@ -162,7 +176,33 @@ func New(options *ClientOptions) (*Client, error) {
 		hash:       opts.KeyHashFunction,
 		timeout:    opts.Timeout,
 		httpClient: client,
+		credential: credential,
 	}, nil
+}
+
+// parseHeaders decodes RUNTIME_CACHE_HEADERS, a JSON object of the headers to
+// send with every request.
+func parseHeaders(encoded string) (http.Header, error) {
+	// Decode values separately: encoding/json accepts null into a string, but
+	// runtime headers must contain actual strings.
+	var raw map[string]json.RawMessage
+	err := json.Unmarshal([]byte(encoded), &raw)
+	if err != nil || raw == nil {
+		return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
+	}
+	headers := make(http.Header, len(raw))
+	for name, value := range raw {
+		var s string
+		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &s) != nil || !validHeaderName(name) || !validHeaderValue(s) {
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
+		}
+		canonical := http.CanonicalHeaderKey(name)
+		if _, exists := headers[canonical]; exists {
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
+		}
+		headers.Set(name, s)
+	}
+	return headers, nil
 }
 
 func validHeaderName(s string) bool {
@@ -238,6 +278,14 @@ func (c *Client) request(parentCtx context.Context, operation, method, target st
 	req.Header = c.headers.Clone()
 	for key, values := range headers {
 		req.Header[key] = append([]string(nil), values...)
+	}
+	if c.credential != nil {
+		var token string
+		token, err = c.credential.bearerToken(ctx)
+		if err != nil {
+			return fmt.Errorf("authentication for operation %q failed: %w", operation, err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := c.httpClient.Do(req)
 	if err != nil {
