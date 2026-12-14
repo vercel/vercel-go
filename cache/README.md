@@ -1,10 +1,18 @@
 # Vercel Runtime Cache for Go
 
-`github.com/vercel/vercel-go/cache` reads and writes JSON values in Vercel Runtime Cache. Requires Go 1.25 or newer.
+`github.com/vercel/vercel-go/cache` reads and writes JSON values in [Vercel Runtime Cache](https://vercel.com/docs/runtime-cache) from Go.
+
+Runtime Cache is a regional key-value cache shared by the Vercel Functions, Routing Middleware, and builds of a project. Use it for data that is expensive to produce and that you can produce again: responses from other APIs, results of database queries that don't change often, or computations you want to reuse across requests. You control how long entries stay fresh with TTLs and tags.
+
+Runtime Cache is not durable storage. Each region has its own cache, an entry can be at most 2 MB, and entries can be evicted before their TTL when the cache reaches its storage limit. Treat every read as a possible miss, and keep data that must not be lost in a database or in [Vercel Blob](../blob).
+
+## Install
 
 ```sh
 go get github.com/vercel/vercel-go/cache
 ```
+
+The package requires Go 1.25 or newer.
 
 ## Read and write
 
@@ -51,7 +59,7 @@ err := client.Delete(ctx, "product:123", nil)
 err = client.ExpireTag(ctx, []string{"catalog", "inventory"}, nil)
 ```
 
-Tag expiration success means the server accepted the request, not that global propagation has completed. Tags cannot be empty, contain commas or control characters, or have surrounding whitespace. Service limits and eviction policy still apply: Runtime Cache is not durable storage.
+Tag expiration success means the server accepted the request, not that global propagation has completed. Tags cannot be empty, contain commas or control characters, or have surrounding whitespace.
 
 ## Namespaces
 
@@ -67,5 +75,5 @@ Use `errors.Is(err, cache.ErrNotFound)` for cache misses and `errors.As` with `*
 
 The default request timeout is 500 milliseconds, including response-body reads. To change the default value you can:
 
-- Set `ClientOptions.Timeout` in the request options - applies to each request individually.
-- Set a number of milliseconds in the environmental variable `RUNTIME_CACHE_TIMEOUT` - overrides the default timeout for all requests.
+- Set `ClientOptions.Timeout` when you create the client - applies to each request of that client individually.
+- Set a number of milliseconds in the environmental variable `RUNTIME_CACHE_TIMEOUT` - overrides the default timeout for all clients that don't set `ClientOptions.Timeout`.
