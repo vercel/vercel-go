@@ -38,6 +38,30 @@ Vercel sets the right one for you when your code runs on Vercel.
 
 A token is short-lived, so call `GetToken` each time you need one, and don't keep the result in a variable or a client.
 
+## Get a token for another audience
+
+The audience of the token, its `aud` claim, is `https://vercel.com/<team>`. When a service expects a different audience, exchange the token for one that has it:
+
+```go
+token, err := oidc.GetToken(ctx, nil)
+if err != nil {
+	return err
+}
+
+exchanged, err := oidc.ExchangeToken(ctx, token, "https://api.example.com", nil)
+if err != nil {
+	return err
+}
+
+req.Header.Set("Authorization", "Bearer "+exchanged.Token)
+```
+
+The new token identifies the same workload. Its issuer is always `https://oidc.vercel.com/<team>`, even when the project uses the global issuer.
+
+`ExchangeToken` sends a request to Vercel on every call. Keep the result and use it until `exchanged.ExpiresAt`, then exchange the current token again.
+
+It's the Go counterpart of `exchangeVercelOidcToken` in `@vercel/oidc`.
+
 ## In local development
 
 - **With `vercel dev`**, the Vercel CLI sets `VERCEL_OIDC_TOKEN` for you.
