@@ -109,9 +109,14 @@ func expiry(token string) (time.Time, error) {
 		return time.Time{}, nil
 	}
 
+	return unixTime(*claims.Exp), nil
+}
+
+// unixTime returns the time that is seconds after the start of 1970, within the years 1970 to 9999
+func unixTime(seconds float64) time.Time {
 	// The value is clamped before the conversion, because one that overflows has an implementation-specific result
-	seconds := min(max(*claims.Exp, 0), maxExpiry)
+	seconds = min(max(seconds, 0), maxExpiry)
 
 	// The fraction of a second is dropped
-	return time.Unix(int64(seconds), 0), nil
+	return time.Unix(int64(seconds), 0)
 }
