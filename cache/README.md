@@ -39,7 +39,11 @@ if err := json.Unmarshal(result.Data, &product); err != nil {
 }
 ```
 
-`Get` returns `ErrNotFound` for a missing or stale entry. A cached JSON `null` is a hit. `Data` is `json.RawMessage`; unmarshal it into your application's type. `Set` accepts any JSON-marshalable value. `TTLSeconds` sets the revalidation interval; zero uses the service default. `Name` is an optional display name for cache observability. When empty, no display name is sent; set it to the original key if you want that label.
+- `Get` returns `ErrNotFound` for a missing or stale entry; a cached JSON `null` is a hit.
+    - In the response struct, `Data` is `json.RawMessage`: unmarshal it into your application's type.
+- `Set` accepts any JSON-marshalable value.
+    - The option `TTLSeconds` sets the revalidation interval, zero uses the service default.
+    - The option `Name` is an optional display name for cache observability. When empty, no display name is sent. Set it to the original key if you want that label.
 
 ```go
 err := client.Delete(ctx, "product:123", nil)
@@ -61,4 +65,7 @@ A namespace is a naming convention, not an access-control boundary. Tags are sha
 
 Use `errors.Is(err, cache.ErrNotFound)` for cache misses and `errors.As` with `*cache.APIError` or `*cache.ValidationError` for HTTP status and input errors. Operations return service failures to the caller.
 
-The default request timeout is 500 milliseconds, including response-body reads. Set `ClientOptions.Timeout` to override it, or set `RUNTIME_CACHE_TIMEOUT` to a positive integer in milliseconds.
+The default request timeout is 500 milliseconds, including response-body reads. To change the default value you can:
+
+- Set `ClientOptions.Timeout` in the request options - applies to each request individually.
+- Set a number of milliseconds in the environmental variable `RUNTIME_CACHE_TIMEOUT` - overrides the default timeout for all requests.
