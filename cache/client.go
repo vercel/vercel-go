@@ -97,24 +97,9 @@ func New(options *ClientOptions) (*Client, error) {
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
 		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must not contain user info, a query, or a fragment")
 	}
-	// Decode values separately: encoding/json accepts null into a string, but
-	// runtime headers must contain actual strings.
-	var raw map[string]json.RawMessage
-	err = json.Unmarshal([]byte(os.Getenv("RUNTIME_CACHE_HEADERS")), &raw)
-	if err != nil || raw == nil {
-		return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
-	}
-	headers := make(http.Header, len(raw))
-	for name, value := range raw {
-		var s string
-		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &s) != nil || !validHeaderName(name) || !validHeaderValue(s) {
-			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
-		}
-		canonical := http.CanonicalHeaderKey(name)
-		if _, exists := headers[canonical]; exists {
-			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
-		}
-		headers.Set(name, s)
+	headers, err := parseHeaders(os.Getenv("RUNTIME_CACHE_HEADERS"))
+	if err != nil {
+		return nil, err
 	}
 	var opts ClientOptions
 	if options != nil {
@@ -163,6 +148,31 @@ func New(options *ClientOptions) (*Client, error) {
 		timeout:    opts.Timeout,
 		httpClient: client,
 	}, nil
+}
+
+// parseHeaders decodes RUNTIME_CACHE_HEADERS, a JSON object of the headers to
+// send with every request.
+func parseHeaders(encoded string) (http.Header, error) {
+	// Decode values separately: encoding/json accepts null into a string, but
+	// runtime headers must contain actual strings.
+	var raw map[string]json.RawMessage
+	err := json.Unmarshal([]byte(encoded), &raw)
+	if err != nil || raw == nil {
+		return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must be a JSON object of strings")
+	}
+	headers := make(http.Header, len(raw))
+	for name, value := range raw {
+		var s string
+		if len(value) == 0 || value[0] != '"' || json.Unmarshal(value, &s) != nil || !validHeaderName(name) || !validHeaderValue(s) {
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "must contain valid HTTP header names and string values")
+		}
+		canonical := http.CanonicalHeaderKey(name)
+		if _, exists := headers[canonical]; exists {
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "contains duplicate case-insensitive header names")
+		}
+		headers.Set(name, s)
+	}
+	return headers, nil
 }
 
 func validHeaderName(s string) bool {
