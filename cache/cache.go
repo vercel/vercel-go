@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,9 +44,19 @@ func (c *Client) Get(ctx context.Context, key string, _ *GetOptions) (GetResult,
 			return ErrNotFound
 		}
 
-        // Each item in the cache is at most 2MB
-		rErr = json.NewDecoder(res.Body).Decode(&result.Data)
+		// Each item in the cache is at most 2MB
+		dec := json.NewDecoder(res.Body)
+		rErr = dec.Decode(&result.Data)
 		if rErr != nil {
+			return fmt.Errorf("failed to read body as JSON: %w", rErr)
+		}
+		// Decode stops at the end of the first value. Like json.Unmarshal,
+		// reject a body that continues after it.
+		_, rErr = dec.Token()
+		switch {
+		case rErr == nil:
+			return errors.New("failed to read body as JSON: unexpected data after the value")
+		case !errors.Is(rErr, io.EOF):
 			return fmt.Errorf("failed to read body as JSON: %w", rErr)
 		}
 		return nil
