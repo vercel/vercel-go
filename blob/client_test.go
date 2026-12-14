@@ -1163,6 +1163,63 @@ func responseWithBody(statusCode int, body io.ReadCloser) *http.Response {
 	}
 }
 
+func TestValidatePathnameRejectsDotSegmentsAndControlCharacters(t *testing.T) {
+	// Dots inside a name, escaped dots and format characters all read back as written
+	for _, pathname := range []string{"a/.hidden", "a/..b", "trailing.", "%2e%2e/x", "a\u200bb", "a\ufeffb", "folder/"} {
+		require.NoError(t, validatePathname(pathname), pathname)
+	}
+
+	tests := []struct {
+		pathname  string
+		errorText string
+	}{
+		{pathname: "dot/../parent.txt", errorText: `"." or ".." segments`},
+		{pathname: "dot/./current.txt", errorText: `"." or ".." segments`},
+		{pathname: "..", errorText: `"." or ".." segments`},
+		{pathname: "folder/../", errorText: `"." or ".." segments`},
+		{pathname: "line\nbreak.txt", errorText: "control characters"},
+		{pathname: "del\x7f.txt", errorText: "control characters"},
+		{pathname: "nel\u0085.txt", errorText: "control characters"},
+	}
+	for _, test := range tests {
+		err := validatePathname(test.pathname)
+		require.ErrorContains(t, err, test.errorText, "%q", test.pathname)
+		require.ErrorIs(t, err, ErrInvalidInput)
+	}
+}
+
+func TestRawURLHasDotSegmentReadsURLsAsTheServiceDoes(t *testing.T) {
+	const origin = "https://s.public.blob.vercel-storage.com"
+	dotted := []string{
+		origin + "/dot/../parent.txt",
+		origin + "/a/./b",
+		origin + "/a/%2E%2e/b",
+		origin + "/a/.%2e/b",
+		origin + `/a\..\b`,
+		// A backslash right after the host still starts the path, and tabs and newlines are dropped
+		origin + `\..\parent.txt`,
+		origin + `\p\..\parent.txt`,
+		origin + "/p/.\n./parent.txt",
+		origin + "/p/%2\te/parent.txt",
+		" " + origin + "/p/.. ",
+	}
+	for _, rawURL := range dotted {
+		require.True(t, rawURLHasDotSegment(rawURL), "%q", rawURL)
+	}
+
+	undotted := []string{
+		origin + "?x=/../y",
+		origin + "#/../y",
+		origin + "/a/..b/.hidden",
+		origin + "/%252e%252e/x",
+		origin + "/a?next=../b",
+		origin,
+	}
+	for _, rawURL := range undotted {
+		require.False(t, rawURLHasDotSegment(rawURL), "%q", rawURL)
+	}
+}
+
 func TestReadWriteTokenStoreReadsOnlyCompleteTokens(t *testing.T) {
 	tests := map[string]string{
 		"vercel_blob_rw_storeid_secret":      "storeid",

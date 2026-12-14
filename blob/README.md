@@ -172,6 +172,7 @@ _, err = io.Copy(w, result.Body)
 ```
 
 Both accept a pathname or a full blob URL.  
+Only a private blob is downloaded with the client's token, so a private blob URL must use `https`.  
 `GetOptions` also supports conditional requests with `IfNoneMatch`, which return `ErrNotModified` when the file hasn't changed, and partial reads with a `Range` header.
 
 To read a file's size and metadata without downloading it, use `Head`.
