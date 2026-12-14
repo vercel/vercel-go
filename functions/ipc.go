@@ -22,8 +22,8 @@ const (
 	ipcPathEnv         = "VERCEL_IPC_PATH"
 
 	ipcDialTimeout = 5 * time.Second
-	// An end message is about 100 bytes, so a write that takes longer than this
-	// means the platform stopped reading. The handler goroutine waits for it.
+	// Bound the time the calling goroutine waits to write a frame if the
+	// platform stops reading.
 	ipcWriteTimeout = time.Second
 )
 
@@ -109,31 +109,36 @@ func encodeEnd(invocationID string, requestID uint64) ([]byte, error) {
 	return append(message, 0), nil
 }
 
-// sendEnd tells the platform that a request has no more work. The first failure
-// is logged and closes the connection, so later requests stop asking the
-// platform to wait for a message that cannot arrive. The platform shuts the
-// instance down once the connection closes.
+// sendEnd tells the platform that a request has no more work.
 func (c *ipcClient) sendEnd(invocationID string, requestID uint64) {
-	if c.broken.Load() {
+	message, err := encodeEnd(invocationID, requestID)
+	if err != nil {
+		log.Printf("functions: %v", err)
 		return
 	}
-
-	message, err := encodeEnd(invocationID, requestID)
-	if err == nil {
-		err = c.write(message)
-	}
-	if err != nil && c.broken.CompareAndSwap(false, true) {
-		log.Printf("functions: end request %d of invocation %s, Vercel will stop this instance: %v", requestID, invocationID, err)
-		_ = c.conn.Close()
-	}
+	c.send(message)
 }
 
-// write sends message with a single Write call, so concurrent messages never
-// interleave.
-func (c *ipcClient) write(message []byte) error {
+// send serializes frames and closes the connection on the first write error.
+// Another frame must not follow a partial write. The platform shuts down the
+// instance when the connection closes, and later requests stop opting in.
+func (c *ipcClient) send(message []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if c.broken.Load() {
+		return
+	}
+	err := c.write(message)
+	if err != nil {
+		c.broken.Store(true)
+		_ = c.conn.Close()
+		log.Printf("functions: write to the Vercel IPC socket, Vercel will stop this instance: %v", err)
+	}
+}
+
+// write must be called with c.mu held.
+func (c *ipcClient) write(message []byte) error {
 	err := c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
 	if err != nil {
 		return fmt.Errorf("set write deadline: %w", err)

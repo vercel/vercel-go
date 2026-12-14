@@ -3,6 +3,8 @@
 // GET / reports the deployment that served the request and the client that sent it. Run it locally with `PORT=3000 go run .`, where Vercel's system environment variables and proxy headers are absent, so most fields are empty and the client region is dev1
 //
 // GET /wait-until responds immediately and keeps the invocation active while a background task runs, which logs when it finishes. Locally, the task still runs, but nothing holds the process
+//
+// GET /metric records functions.go.smoke in Vercel Observability on a supported deployment
 package main
 
 import (
@@ -27,6 +29,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", describe)
 	mux.HandleFunc("GET /wait-until", scheduleWork)
+	mux.HandleFunc("GET /metric", recordMetric)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -89,6 +92,11 @@ func scheduleWork(w http.ResponseWriter, r *http.Request) {
 		response["deadline"] = deadline.UTC().Format(time.RFC3339)
 	}
 	writeJSON(w, http.StatusAccepted, response)
+}
+
+func recordMetric(w http.ResponseWriter, r *http.Request) {
+	functions.Metric(r.Context(), "functions.go.smoke", 1, nil)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // describeClient reads the headers withHeaders stored, as code below the HTTP handler would
