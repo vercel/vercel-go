@@ -42,6 +42,8 @@ func (c *Client) Get(ctx context.Context, key string, _ *GetOptions) (GetResult,
 		if res.Header.Get("X-Vercel-Cache-State") != "fresh" {
 			return ErrNotFound
 		}
+
+        // Each item in the cache is at most 2MB
 		body, rErr := io.ReadAll(res.Body)
 		if rErr != nil {
 			return fmt.Errorf("failed to read body: %w", rErr)
