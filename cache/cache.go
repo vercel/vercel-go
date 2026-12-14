@@ -31,7 +31,7 @@ func (c *Client) Get(ctx context.Context, key string, _ *GetOptions) (GetResult,
 		return GetResult{}, err
 	}
 	var result GetResult
-	err = c.request(ctx, "get", http.MethodGet, target, nil, "", func(res *http.Response) error {
+	err = c.request(ctx, "get", http.MethodGet, target, nil, nil, func(res *http.Response) error {
 		if res.StatusCode == http.StatusNotFound {
 			return ErrNotFound
 		}
@@ -116,7 +116,7 @@ func (c *Client) Set(ctx context.Context, key string, value any, options *SetOpt
 	if opts.Name != "" {
 		headers.Set("X-Vercel-Cache-Item-Name", opts.Name)
 	}
-	return c.request(ctx, "set", http.MethodPost, target, headers, string(body), nil)
+	return c.request(ctx, "set", http.MethodPost, target, headers, body, nil)
 }
 
 // DeleteOptions configures Delete. It currently has no fields.
@@ -132,7 +132,7 @@ func (c *Client) Delete(ctx context.Context, key string, _ *DeleteOptions) error
 	if err != nil {
 		return err
 	}
-	return c.request(ctx, "delete", http.MethodDelete, target, nil, "", nil)
+	return c.request(ctx, "delete", http.MethodDelete, target, nil, nil, nil)
 }
 
 // ExpireTagOptions configures ExpireTag. It currently has no fields.
@@ -153,7 +153,7 @@ func (c *Client) ExpireTag(ctx context.Context, tags []string, _ *ExpireTagOptio
 		return err
 	}
 	query := url.Values{"tags": {strings.Join(tags, ",")}}.Encode()
-	return c.request(ctx, "expireTag", http.MethodPost, c.endpoint+"revalidate?"+query, nil, "", nil)
+	return c.request(ctx, "expireTag", http.MethodPost, c.endpoint+"revalidate?"+query, nil, nil, nil)
 }
 
 func validateTags(tags []string, field string) error {

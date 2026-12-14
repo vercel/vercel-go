@@ -2,6 +2,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -227,10 +228,10 @@ func reservedItemKey(key string) bool {
 }
 
 // request keeps the timeout active while the response body is consumed.
-func (c *Client) request(parentCtx context.Context, operation, method, target string, headers http.Header, body string, handle func(*http.Response) error) error {
+func (c *Client) request(parentCtx context.Context, operation, method, target string, headers http.Header, body []byte, handle func(*http.Response) error) error {
 	ctx, cancel := context.WithTimeout(parentCtx, c.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, target, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("error creating request for operation %q: %w", operation, err)
 	}
