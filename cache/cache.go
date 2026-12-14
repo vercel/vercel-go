@@ -44,13 +44,9 @@ func (c *Client) Get(ctx context.Context, key string, _ *GetOptions) (GetResult,
 		}
 
         // Each item in the cache is at most 2MB
-		body, rErr := io.ReadAll(res.Body)
+		rErr = json.NewDecoder(res.Body).Decode(&result.Data)
 		if rErr != nil {
-			return fmt.Errorf("failed to read body: %w", rErr)
-		}
-		rErr = json.Unmarshal(body, &result.Data)
-		if rErr != nil {
-			return fmt.Errorf("failed to decode JSON: %w", rErr)
+			return fmt.Errorf("failed to read body as JSON: %w", rErr)
 		}
 		return nil
 	})
