@@ -1,5 +1,8 @@
 # Vercel Go SDK
 
+> [!NOTE]
+> The Vercel Go SDK is still under development. Future releases may include breaking changes.
+
 This repository contains a Go SDK for interacting with Vercel services. Currently, it provides these packages:
 
 - [`github.com/vercel/vercel-go/blob`](/blob/README.md) stores and retrieves objects with Vercel Blob
