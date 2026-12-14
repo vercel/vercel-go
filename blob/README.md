@@ -278,6 +278,12 @@ if errors.Is(err, blob.ErrNotFound) {
 
 Every error the service returns is also an `*APIError`, which includes the HTTP status code and, when the service sends one, how long to wait before retrying. Invalid arguments fail before any request is sent, with a `*ValidationError` that names the argument or option at fault.
 
+### Retries
+
+The client retries a request that fails for a transient reason, such as a dropped connection or the service being unavailable, up to 10 times. It waits 100ms before the first retry and doubles the wait up to 2 seconds, with random jitter. Set `VERCEL_BLOB_RETRIES` to change the count, or to `0` to turn retries off.
+
+Downloads, `PutStream` without `Multipart`, and `UploadPartStream` aren't retried, because a stream can only be read once. Neither is a rate-limited request: its error reports the `RetryAfter` delay the service asked for.
+
 ## More
 
 The package also copies files (`Copy`), creates folders (`CreateFolder`), and builds download links (`DownloadURL`). See the [API reference](https://pkg.go.dev/github.com/vercel/vercel-go/blob) for these and every option.

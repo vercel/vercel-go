@@ -53,6 +53,8 @@ type PutOptions struct {
 	//
 	// The callback runs while the transport sends the body, so a slow one slows the upload
 	// Calls never overlap, and the last one reports 100 percent once the service accepts the upload
+	//
+	// A retry starts the progress over from zero
 	OnUploadProgress func(UploadProgress)
 	// Multipart uploads the body in bounded parts instead of one request
 	//
@@ -95,6 +97,8 @@ type MultipartOptions struct {
 	// OnUploadProgress reports bytes consumed from each part body
 	//
 	// Calls for one part never overlap, and the last one reports 100 percent once the service accepts the part
+	//
+	// A retried part starts its progress over from zero
 	OnUploadProgress func(UploadProgress)
 }
 

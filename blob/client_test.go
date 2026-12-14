@@ -128,6 +128,7 @@ func newMockClientWithAccess(t *testing.T, access Access, handlers ...func(*http
 		},
 	)
 	require.NoError(t, err)
+	client.retryBaseDelay = 0
 
 	return client, transport
 }
@@ -1034,6 +1035,7 @@ func TestTransportErrorsPreserveCancellationAndCause(t *testing.T) {
 		APIURL: "https://api.example.test/blob",
 	})
 	require.NoError(t, err)
+	client.retryBaseDelay = 0
 
 	t.Run("ordinary failure", func(t *testing.T) {
 		// Preserve an ordinary transport cause without cancellation classification
@@ -1068,6 +1070,7 @@ func TestControlPlaneResponseBodiesAreClosed(t *testing.T) {
 		func(_ *http.Request) *http.Response { return responseWithBody(http.StatusOK, malformedBody) },
 		func(_ *http.Request) *http.Response { return responseWithBody(http.StatusNoContent, noContentBody) },
 	)
+	client.retries = 0
 
 	// Exercise success, service error, malformed JSON, and no-content responses
 	_, err := client.Head(t.Context(), "success.txt", nil)

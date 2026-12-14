@@ -14,9 +14,7 @@ import (
 
 // Put uploads an in-memory blob
 func (c *Client) Put(ctx context.Context, pathname string, body []byte, options *PutOptions) (PutResult, error) {
-	// Preserve the byte slice length so the transport can send Content-Length
-	reader := bytes.NewReader(body)
-	return c.put(ctx, pathname, reader, int64(len(body)), newPutConfig(options))
+	return c.put(ctx, pathname, uploadBody{data: body}, newPutConfig(options))
 }
 
 // PutStream uploads a blob from a reader without buffering the full body
@@ -25,11 +23,51 @@ func (c *Client) PutStream(ctx context.Context, pathname string, body io.Reader,
 		return PutResult{}, newValidationError("body", "body is required")
 	}
 
-	return c.put(ctx, pathname, body, -1, newPutConfig(options))
+	return c.put(ctx, pathname, uploadBody{stream: body}, newPutConfig(options))
+}
+
+// uploadBody holds bytes, which a retry can send again, or a stream, which can only be read once
+type uploadBody struct {
+	data   []byte
+	stream io.Reader
+}
+
+func (b uploadBody) open() io.Reader {
+	if b.stream != nil {
+		return b.stream
+	}
+
+	return bytes.NewReader(b.data)
+}
+
+func (b uploadBody) length() int64 {
+	if b.stream != nil {
+		return -1
+	}
+
+	return int64(len(b.data))
+}
+
+// newUploadRequest builds a request that sends body and reports its progress, and that a retry can send again when body is in memory
+func (c *Client) newUploadRequest(ctx context.Context, method string, path string, body uploadBody, onUploadProgress func(UploadProgress)) (*http.Request, *progressReader, error) {
+	length := body.length()
+	progress := newProgressReader(body.open(), length, onUploadProgress)
+	req, err := c.newAPIRequest(ctx, method, path, progress)
+	if err != nil {
+		return nil, nil, err
+	}
+	if length >= 0 {
+		req.ContentLength = length
+		req.GetBody = func() (io.ReadCloser, error) {
+			return io.NopCloser(progress.restart(bytes.NewReader(body.data))), nil
+		}
+	}
+
+	return req, progress, nil
 }
 
 // put selects a bounded multipart transfer only when the caller requests it
-func (c *Client) put(ctx context.Context, pathname string, body io.Reader, contentLength int64, config writeConfig) (PutResult, error) {
+func (c *Client) put(ctx context.Context, pathname string, body uploadBody, config writeConfig) (PutResult, error) {
 	// Validate the shared write contract before consuming any body bytes
 	err := validateWrite(pathname, &config, false)
 	if err != nil {
@@ -38,26 +76,19 @@ func (c *Client) put(ctx context.Context, pathname string, body io.Reader, conte
 
 	// Multipart mode limits memory while retaining support for unknown-length streams
 	if config.multipart {
-		return c.putMultipart(ctx, pathname, body, contentLength, config)
+		return c.putMultipart(ctx, pathname, body.open(), body.length(), config)
 	}
 
-	return c.putSingle(ctx, pathname, body, contentLength, config)
+	return c.putSingle(ctx, pathname, body, config)
 }
 
 // putSingle sends one control-plane upload request
-func (c *Client) putSingle(ctx context.Context, pathname string, body io.Reader, contentLength int64, config writeConfig) (PutResult, error) {
-	// Report progress from bytes actually consumed by the HTTP transport
-	progress := newProgressReader(body, contentLength, config.onUploadProgress)
-	body = progress
-
+func (c *Client) putSingle(ctx context.Context, pathname string, body uploadBody, config writeConfig) (PutResult, error) {
 	// Keep the pathname in the query so every byte of the reader remains object content
 	query := url.Values{"pathname": []string{pathname}}
-	req, err := c.newAPIRequest(ctx, http.MethodPut, "?"+query.Encode(), body)
+	req, progress, err := c.newUploadRequest(ctx, http.MethodPut, "?"+query.Encode(), body, config.onUploadProgress)
 	if err != nil {
 		return PutResult{}, err
-	}
-	if contentLength >= 0 {
-		req.ContentLength = contentLength
 	}
 
 	// Encode only explicitly selected optional behavior and let the service own its defaults
@@ -210,74 +241,100 @@ func cacheControlSeconds(maxAge time.Duration) int {
 	return int(maxAge / time.Second)
 }
 
-// progressReader reports the bytes a transport consumes from an upload body
-//
-// A transport may keep reading the body after its response arrives, so the lock keeps callbacks from overlapping and completed silences the reads that come after 100 percent
+// progressReader reports the bytes a transport consumes from an upload body in one attempt to send it
 type progressReader struct {
-	reader   io.Reader
+	reader  io.Reader
+	attempt int
+	state   *progressState
+}
+
+// progressState is the progress of one upload across its attempts
+//
+// A transport may keep reading a body after its response arrives, so the lock keeps callbacks from overlapping, an abandoned attempt's reads don't count, and completed silences reads after 100 percent
+type progressState struct {
 	total    int64
 	callback func(UploadProgress)
 
 	lock      sync.Mutex
+	attempt   int
 	loaded    int64
 	completed bool
 }
 
 // newProgressReader emits the initial event before the transport starts consuming the body
 func newProgressReader(reader io.Reader, total int64, callback func(UploadProgress)) *progressReader {
-	progress := &progressReader{reader: reader, total: total, callback: callback}
+	state := &progressState{total: total, callback: callback}
 	if callback != nil {
 		initialTotal := max(total, 0)
 		callback(UploadProgress{Loaded: 0, Total: initialTotal, Percentage: 0})
 	}
 
-	return progress
+	return &progressReader{reader: reader, state: state}
+}
+
+// restart returns the reader for a retry, whose progress starts again from zero
+func (r *progressReader) restart(reader io.Reader) *progressReader {
+	r.state.lock.Lock()
+	defer r.state.lock.Unlock()
+
+	r.state.attempt++
+	r.state.loaded = 0
+
+	return &progressReader{reader: reader, attempt: r.state.attempt, state: r.state}
 }
 
 // Read reports intermediate events while reserving 100 percent for a successful response
 func (r *progressReader) Read(buffer []byte) (int, error) {
 	readCount, err := r.reader.Read(buffer)
-	if readCount > 0 && r.callback != nil {
-		r.report(int64(readCount))
+	if readCount > 0 && r.state.callback != nil {
+		r.state.report(r.attempt, int64(readCount))
 	}
 
 	//nolint:wrapcheck // Reader errors must preserve io.Reader sentinel semantics
 	return readCount, err
 }
 
-// report counts bytes the transport read and emits an intermediate event, unless the upload already completed
-func (r *progressReader) report(readCount int64) {
-	r.lock.Lock()
-	defer r.lock.Unlock()
+// complete emits the final event only after Vercel accepts the upload
+func (r *progressReader) complete() {
+	r.state.complete()
+}
 
-	r.loaded += readCount
-	if r.completed {
+// report counts bytes the transport read and emits an intermediate event
+func (s *progressState) report(attempt int, readCount int64) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	if attempt != s.attempt {
+		return
+	}
+	s.loaded += readCount
+	if s.completed {
 		return
 	}
 
 	progress := UploadProgress{
-		Loaded: r.loaded,
+		Loaded: s.loaded,
 	}
-	if r.total > 0 {
-		progress.Total = r.total
-		progress.Percentage = float64(r.loaded) / float64(r.total) * 100
+	if s.total > 0 {
+		progress.Total = s.total
+		progress.Percentage = float64(s.loaded) / float64(s.total) * 100
 	}
 	if progress.Percentage < 100 {
-		r.callback(progress)
+		s.callback(progress)
 	}
 }
 
-// complete emits the final event only after Vercel accepts the upload, reporting the bytes read so far as @vercel/blob does
-func (r *progressReader) complete() {
-	if r.callback == nil {
+// complete emits the final event, reporting the bytes read so far as @vercel/blob does
+func (s *progressState) complete() {
+	if s.callback == nil {
 		return
 	}
 
-	r.lock.Lock()
-	defer r.lock.Unlock()
+	s.lock.Lock()
+	defer s.lock.Unlock()
 
-	r.completed = true
-	r.callback(UploadProgress{Loaded: r.loaded, Total: r.loaded, Percentage: 100})
+	s.completed = true
+	s.callback(UploadProgress{Loaded: s.loaded, Total: s.loaded, Percentage: 100})
 }
 
 // DownloadURL adds Vercel's attachment response parameter to a blob URL
