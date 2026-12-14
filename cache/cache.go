@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -101,9 +102,9 @@ func (c *Client) Set(ctx context.Context, key string, value any, options *SetOpt
 	if !validHeaderValue(opts.Name) {
 		return newValidationError("SetOptions.Name", "must be a valid HTTP header value")
 	}
-	body, err := json.Marshal(value)
+	body, err := encodeJSON(value)
 	if err != nil {
-		return fmt.Errorf("failed to encode JSON: %w", err)
+		return err
 	}
 	headers := make(http.Header)
 	headers.Set("Content-Type", "application/json")
@@ -117,6 +118,20 @@ func (c *Client) Set(ctx context.Context, key string, value any, options *SetOpt
 		headers.Set("X-Vercel-Cache-Item-Name", opts.Name)
 	}
 	return c.request(ctx, "set", http.MethodPost, target, headers, body, nil)
+}
+
+// encodeJSON is json.Marshal without HTML escaping: "<", ">", and "&" are
+// stored as written, not as \u003c, \u003e, and \u0026.
+func encodeJSON(value any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(value)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode JSON: %w", err)
+	}
+	// Encode ends the value with a newline, which json.Marshal does not.
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // DeleteOptions configures Delete. It currently has no fields.

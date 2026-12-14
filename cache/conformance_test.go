@@ -2,6 +2,7 @@ package cache
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -95,4 +96,33 @@ func TestSetDefaultName(t *testing.T) {
 		require.NoError(t, client.Set(t.Context(), "original key", 42, options))
 	}
 	transport.assertDone()
+}
+
+func TestSetJSONEncodingConformance(t *testing.T) {
+	// Other SDKs store "<", ">", and "&" as written, so Set must not apply the
+	// HTML escaping (\u003c, \u003e, \u0026) that json.Marshal does by default.
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"string", `<a href="/?a=1&b=2">link</a>`, `"<a href=\"/?a=1&b=2\">link</a>"`},
+		{"object key and value", map[string]string{"<k>&": "a < b && c > d"}, `{"<k>&":"a < b && c > d"}`},
+		{"nested", []any{map[string]any{"html": "<b>&</b>"}}, `[{"html":"<b>&</b>"}]`},
+		{"raw message", json.RawMessage(`{"html":"<b>&</b>"}`), `{"html":"<b>&</b>"}`},
+		{"no trailing newline", 42, `42`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body []byte
+			client, transport := newMockClient(t, nil, func(req *http.Request) *http.Response {
+				var err error
+				body, err = io.ReadAll(req.Body)
+				require.NoError(t, err)
+				return mockResponse(http.StatusOK, "", nil)
+			})
+			require.NoError(t, client.Set(t.Context(), "key", tc.value, nil))
+			require.Equal(t, tc.want, string(body))
+			transport.assertDone()
+		})
+	}
 }
