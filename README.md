@@ -1,6 +1,6 @@
 # Vercel Go SDK
 
-This repository contains a Go SDK for interacting with Vercel services. Currently, it provides 5 packages:
+This repository contains a Go SDK for interacting with Vercel services. Currently, it provides these packages:
 
 - [`github.com/vercel/vercel-go/blob`](/blob/README.md) stores and retrieves objects with Vercel Blob
 - [`github.com/vercel/vercel-go/cache`](/cache/README.md) reads and writes JSON values in Vercel Runtime Cache
