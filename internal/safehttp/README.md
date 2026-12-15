@@ -1,6 +1,6 @@
 # safehttp
 
-Use `github.com/vercel/vercel-go/internal/safehttp` for outbound HTTP requests to untrusted URLs. Requires Go 1.25+ and only the standard library.
+`github.com/vercel/vercel-go/internal/safehttp` is for SDK packages in this repository that send requests to user-selected URLs. It requires Go 1.25+ and uses only the standard library in production.
 
 ```go
 func fetch(ctx context.Context, rawURL string) ([]byte, error) {

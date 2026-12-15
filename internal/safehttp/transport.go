@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"time"
 )
 
 func (t *policyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -135,14 +136,25 @@ func (t *policyTransport) dialValidated(ctx context.Context, network, address st
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	for _, ip := range r.ips {
+	for i, ip := range r.ips {
 		err = dialCtx.Err()
 		if err != nil {
 			return nil, err //nolint:wrapcheck // Preserve context deadline and cancellation errors.
 		}
+		// net.Dialer only shares the deadline when it resolves the name itself.
+		// Dial numeric addresses to stay within the validated DNS answer.
+		attempt := dialCtx
+		var release context.CancelFunc
+		if deadline, ok := dialCtx.Deadline(); ok && i+1 < len(r.ips) {
+			remaining := time.Duration(len(r.ips) - i)
+			attempt, release = context.WithTimeout(dialCtx, time.Until(deadline)/remaining)
+		}
 		var conn net.Conn
 		//nolint:contextcheck // Inherit the original request's deadline, not just the detached dial context.
-		conn, err = t.dial(dialCtx, network, net.JoinHostPort(ip.String(), r.port))
+		conn, err = t.dial(attempt, network, net.JoinHostPort(ip.String(), r.port))
+		if release != nil {
+			release()
+		}
 		if err == nil {
 			return conn, nil
 		}

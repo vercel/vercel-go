@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var publicIP = netip.MustParseAddr("8.8.8.8")
@@ -24,9 +26,7 @@ var publicIP = netip.MustParseAddr("8.8.8.8")
 func transportFor(t *testing.T, c *http.Client) *policyTransport {
 	t.Helper()
 	tr, ok := c.Transport.(*policyTransport)
-	if !ok {
-		t.Fatalf("unexpected transport %T", c.Transport)
-	}
+	require.Truef(t, ok, "unexpected transport %T", c.Transport)
 	return tr
 }
 
@@ -61,22 +61,18 @@ func fixture(t *testing.T, c *http.Client, secure bool, h http.HandlerFunc) *ato
 func request(t *testing.T, method, target string, body io.Reader) *http.Request {
 	t.Helper()
 	r, err := http.NewRequestWithContext(t.Context(), method, target, body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	return r
 }
 
 func checkResponse(t *testing.T, resp *http.Response, err error, status int, want string) {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	b, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != status || string(b) != want || err != nil {
-		t.Fatalf("got %d %q, %v; want %d %q", resp.StatusCode, b, err, status, want)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, status, resp.StatusCode)
+	assert.Equal(t, want, string(b))
 }
 
 func TestCancelBlockedDial(t *testing.T) {
@@ -108,37 +104,37 @@ func TestCancelBlockedDial(t *testing.T) {
 	case <-started:
 		cancel()
 	case err := <-result:
-		t.Fatalf("request returned before dial: %v", err)
+		require.Failf(t, "request returned before dial", "%v", err)
 	case <-deadline:
-		t.Fatal("dial never started")
+		require.Fail(t, "dial never started")
 	}
 	select {
 	case err := <-result:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("request: %v", err)
-		}
+		require.ErrorIs(t, err, context.Canceled)
 	case <-deadline:
-		t.Fatal("request did not return")
+		require.Fail(t, "request did not return")
 	}
 	select {
 	case <-exited:
 	case <-deadline:
-		t.Fatal("dial still blocked after request cancellation")
+		require.Fail(t, "dial still blocked after request cancellation")
 	}
 }
 
 func TestTLSHostnameVerification(t *testing.T) {
 	c := NewClient(nil)
-	fixture(t, c, true, func(http.ResponseWriter, *http.Request) { t.Error("request reached handler despite hostname mismatch") })
+	fixture(t, c, true, func(http.ResponseWriter, *http.Request) {
+		assert.Fail(t, "request reached handler despite hostname mismatch")
+	})
 	resp, err := c.Do(request(t, http.MethodGet, "https://wrong.test/", nil))
 	if err == nil {
 		_ = resp.Body.Close()
 	}
 	var verification *tls.CertificateVerificationError
 	var mismatch x509.HostnameError
-	if !errors.As(err, &verification) || !errors.As(err, &mismatch) || mismatch.Host != "wrong.test" {
-		t.Fatalf("expected TLS hostname verification error, got %v", err)
-	}
+	require.ErrorAs(t, err, &verification)
+	require.ErrorAs(t, err, &mismatch)
+	assert.Equal(t, "wrong.test", mismatch.Host)
 }
 
 func TestDefaults(t *testing.T) {
@@ -158,9 +154,7 @@ func TestDefaults(t *testing.T) {
 				c = NewClient(opts)
 				send = c.Do
 			}
-			if c.Timeout != 10*time.Second {
-				t.Fatalf("timeout %v", c.Timeout)
-			}
+			require.Equal(t, 10*time.Second, c.Timeout)
 			var hits atomic.Int32
 			fixture(t, c, false, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/loop" {
@@ -171,21 +165,17 @@ func TestDefaults(t *testing.T) {
 				_, _ = io.WriteString(w, strings.Repeat("a", (10<<20)+1))
 			})
 			resp, err := send(request(t, http.MethodGet, "http://example.com/", nil))
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			n, err := io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
-			if n != 10<<20 || !errors.Is(err, ErrResponseTooLarge) {
-				t.Fatalf("read %d, %v", n, err)
-			}
+			require.ErrorIs(t, err, ErrResponseTooLarge)
+			assert.Equal(t, int64(10<<20), n)
 			resp, err = send(request(t, http.MethodGet, "http://example.com/loop", nil))
 			if err == nil {
 				_ = resp.Body.Close()
 			}
-			if !errors.Is(err, ErrTooManyRedirects) || hits.Load() != 6 {
-				t.Fatalf("%d requests: %v", hits.Load(), err)
-			}
+			require.ErrorIs(t, err, ErrTooManyRedirects)
+			assert.Equal(t, int32(6), hits.Load())
 		})
 	}
 }
@@ -196,11 +186,11 @@ func TestRejectedBeforeNetwork(t *testing.T) {
 		c := NewClient(opts)
 		tr := transportFor(t, c)
 		tr.resolve = func(context.Context, string) ([]netip.Addr, error) {
-			t.Error("unexpected resolution")
+			assert.Fail(t, "unexpected resolution")
 			return nil, ErrBlocked
 		}
 		tr.dial = func(context.Context, string, string) (net.Conn, error) {
-			t.Error("unexpected dial")
+			assert.Fail(t, "unexpected dial")
 			return nil, ErrBlocked
 		}
 		body := &trackedBody{Reader: strings.NewReader("x")}
@@ -209,9 +199,8 @@ func TestRejectedBeforeNetwork(t *testing.T) {
 		if err == nil {
 			_ = resp.Body.Close()
 		}
-		if !errors.Is(err, want) || !body.closed.Load() {
-			t.Errorf("%s: %v, body closed=%v; want %v", r.URL, err, body.closed.Load(), want)
-		}
+		require.ErrorIs(t, err, want)
+		assert.True(t, body.closed.Load(), "request body not closed")
 	}
 	const target = "http://example.com/"
 	for name, o := range map[string]ClientOptions{"timeout": {Timeout: -1}, "bytes": {MaxResponseBytes: -1}, "redirects": {MaxRedirects: -1, DisableRedirects: true}} {
@@ -271,21 +260,18 @@ func TestRevalidatePooledRequests(t *testing.T) {
 		{[]netip.Addr{publicIP}, dnsErr, dnsErr},
 	} {
 		transportFor(t, c).resolve = func(_ context.Context, host string) ([]netip.Addr, error) {
-			if host != "example.com." {
-				t.Errorf("lookup not absolute: %q", host)
-			}
+			assert.Equal(t, "example.com.", host)
 			return tc.ips, tc.lookupErr
 		}
 		resp, err := c.Do(request(t, http.MethodGet, "http://example.com/", nil))
 		if tc.want == nil {
 			checkResponse(t, resp, err, 200, "ok")
-		} else if !errors.Is(err, tc.want) {
-			t.Fatalf("case %d: %v", i, err)
+		} else {
+			require.ErrorIsf(t, err, tc.want, "case %d", i)
 		}
 	}
-	if hits.Load() != 2 || dials.Load() != 1 {
-		t.Fatalf("hits=%d dials=%d", hits.Load(), dials.Load())
-	}
+	assert.Equal(t, int32(2), hits.Load())
+	assert.Equal(t, int32(1), dials.Load())
 }
 
 func TestIndependentPools(t *testing.T) {
@@ -304,9 +290,7 @@ func TestIndependentPools(t *testing.T) {
 	get(b, "b")
 	a.CloseIdleConnections()
 	get(a, "a")
-	if dials.Load() != 2 {
-		t.Errorf("after closing idle connections: %d dials", dials.Load())
-	}
+	assert.Equal(t, int32(2), dials.Load())
 }
 
 func TestWireAndSnapshot(t *testing.T) {
@@ -316,13 +300,12 @@ func TestWireAndSnapshot(t *testing.T) {
 	opts.AllowedHosts[0] = "other.test"
 	opts.MaxResponseBytes = 1
 	fixture(t, c, false, func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "api.example.com" || r.RequestURI != "/a%2Fb?q=%20" || !reflect.DeepEqual(r.Header.Values("Accept"), []string{"a", "b"}) || r.UserAgent() != "test" {
-			t.Errorf("unexpected wire request: %v", r)
-		}
+		assert.Equal(t, "api.example.com", r.Host)
+		assert.Equal(t, "/a%2Fb?q=%20", r.RequestURI)
+		assert.Equal(t, []string{"a", "b"}, r.Header.Values("Accept"))
+		assert.Equal(t, "test", r.UserAgent())
 		for _, key := range []string{"Cookie", "Referer", "X-Extra", "Proxy-Authorization"} {
-			if r.Header.Get(key) != "" {
-				t.Errorf("leaked %s", key)
-			}
+			assert.Empty(t, r.Header.Get(key), key)
 		}
 		_, _ = fmt.Fprint(w, "ok")
 	})
@@ -335,9 +318,9 @@ func TestWireAndSnapshot(t *testing.T) {
 			before := r.Clone(r.Context())
 			resp, err := c.Do(r)
 			checkResponse(t, resp, err, 200, "ok")
-			if !reflect.DeepEqual(r.Header, before.Header) || r.Host != before.Host || *r.URL != *before.URL {
-				t.Error("caller metadata changed")
-			}
+			assert.Equal(t, before.Header, r.Header)
+			assert.Equal(t, before.Host, r.Host)
+			assert.Equal(t, before.URL, r.URL)
 		})
 	}
 }
@@ -348,8 +331,7 @@ func TestStreamingLimits(t *testing.T) {
 		switch r.URL.Path {
 		case "/cancel":
 			flushErr := http.NewResponseController(w).Flush()
-			if flushErr != nil {
-				t.Error(flushErr)
+			if !assert.NoError(t, flushErr) {
 				return
 			}
 			<-r.Context().Done()
@@ -367,25 +349,18 @@ func TestStreamingLimits(t *testing.T) {
 	})
 	for path, want := range map[string]error{"abc": nil, "abcd": ErrResponseTooLarge, "short": io.ErrUnexpectedEOF} {
 		resp, err := c.Do(request(t, http.MethodGet, "http://example.com/"+path, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, err)
 		b, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		if string(b) != "abc" || !errors.Is(err, want) {
-			t.Errorf("%s: %q %v", path, b, err)
-		}
+		assert.Equal(t, "abc", string(b), path)
+		require.ErrorIs(t, err, want, path)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	resp, err := c.Do(request(t, http.MethodGet, "http://example.com/cancel", nil).WithContext(ctx))
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	cancel()
 	_, err = io.ReadAll(resp.Body)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
+	require.ErrorIs(t, err, context.Canceled)
 }

@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRedirectCredentials(t *testing.T) {
@@ -17,9 +20,10 @@ func TestRedirectCredentials(t *testing.T) {
 		if r.URL.Path == "/start" || r.URL.Path == "/same" {
 			want = "Bearer secret"
 		}
-		if r.Header.Get("Authorization") != want || r.Referer() != "" || r.Header.Get("Cookie") != "" || r.TLS.ServerName != "example.com" {
-			t.Errorf("%s: headers=%v SNI=%s", r.URL, r.Header, r.TLS.ServerName)
-		}
+		assert.Equal(t, want, r.Header.Get("Authorization"))
+		assert.Empty(t, r.Referer())
+		assert.Empty(t, r.Header.Get("Cookie"))
+		assert.Equal(t, "example.com", r.TLS.ServerName)
 		w.Header().Set("Set-Cookie", "secret=x")
 		switch r.URL.Path {
 		case "/start":
@@ -31,7 +35,7 @@ func TestRedirectCredentials(t *testing.T) {
 		case "/back":
 			_, _ = fmt.Fprint(w, "done")
 		default:
-			t.Errorf("unexpected path %s", r.URL.Path)
+			assert.Failf(t, "unexpected path", "%s", r.URL.Path)
 		}
 	})
 	r := request(t, http.MethodGet, "https://example.com/start", nil)
@@ -44,23 +48,20 @@ func TestRedirectBodies(t *testing.T) {
 	c := NewClient(nil)
 	fixture(t, c, false, func(w http.ResponseWriter, r *http.Request) {
 		b, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Error(err)
-		}
+		assert.NoError(t, err)
 		switch r.URL.Path {
 		case "/dir/drop", "/dir/stream":
-			if r.Method != http.MethodPost || string(b) != "data" {
-				t.Errorf("initial request: %s %q", r.Method, b)
-			}
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "data", string(b))
 			next := "drop/next"
 			if r.URL.Path == "/dir/stream" {
 				next = "stream/next"
 			}
 			http.Redirect(w, r, next, http.StatusSeeOther)
 		case "/dir/drop/next", "/dir/stream/next":
-			if r.Method != http.MethodGet || len(b) != 0 || r.Header.Get("Content-Type") != "" {
-				t.Errorf("unexpected representation %s %q %v", r.Method, b, r.Header)
-			}
+			assert.Equal(t, http.MethodGet, r.Method)
+			assert.Empty(t, b)
+			assert.Empty(t, r.Header.Get("Content-Type"))
 			if r.URL.Path == "/dir/drop/next" {
 				w.Header().Set("Location", "../../end")
 			}
@@ -79,10 +80,10 @@ func TestRedirectBodies(t *testing.T) {
 			case r.Method == http.MethodPost && string(b) == "data" && r.Header.Get("Content-Type") == "text/plain":
 				_, _ = fmt.Fprint(w, "replayed")
 			default:
-				t.Errorf("unexpected final request: %s %q %v", r.Method, b, r.Header)
+				assert.Failf(t, "unexpected final request", "%s %q %v", r.Method, b, r.Header)
 			}
 		default:
-			t.Error(r.URL)
+			assert.Fail(t, "unexpected URL", r.URL.String())
 		}
 	})
 	replayErr := errors.New("cannot reopen")
@@ -113,8 +114,8 @@ func TestRedirectBodies(t *testing.T) {
 		resp, err := c.Do(r)
 		if tc.want == nil {
 			checkResponse(t, resp, err, tc.status, tc.body)
-		} else if !errors.Is(err, tc.want) {
-			t.Errorf("%s: %v, want %v", tc.path, err, tc.want)
+		} else {
+			require.ErrorIs(t, err, tc.want, tc.path)
 		}
 	}
 }
@@ -136,9 +137,7 @@ func TestRedirectPolicy(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := NewClient(&ClientOptions{DisableRedirects: tc.disabled, MaxRedirects: 1})
 			dials := fixture(t, c, true, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/start" {
-					t.Error("unexpected redirect request")
-				}
+				assert.Equal(t, "/start", r.URL.Path)
 				for _, loc := range tc.locations {
 					w.Header().Add("Location", loc)
 				}
@@ -148,12 +147,10 @@ func TestRedirectPolicy(t *testing.T) {
 			resp, err := c.Do(request(t, http.MethodGet, "https://example.com/start", nil))
 			if tc.disabled {
 				checkResponse(t, resp, err, 301, "first")
-			} else if !errors.Is(err, tc.want) {
-				t.Errorf("got %v, want %v", err, tc.want)
+			} else {
+				require.ErrorIs(t, err, tc.want)
 			}
-			if dials.Load() != 1 {
-				t.Errorf("dials=%d", dials.Load())
-			}
+			assert.Equal(t, int32(1), dials.Load())
 		})
 	}
 }
@@ -169,14 +166,13 @@ func TestOneRedirect(t *testing.T) {
 		case "/second":
 			http.Redirect(w, r, "/third", http.StatusFound)
 		default:
-			t.Error("followed second redirect")
+			assert.Fail(t, "followed second redirect")
 		}
 	})
 	resp, err := c.Do(request(t, http.MethodGet, "http://example.com/start", nil))
 	if err == nil {
 		_ = resp.Body.Close()
 	}
-	if !errors.Is(err, ErrTooManyRedirects) || hits.Load() != 2 {
-		t.Fatalf("%d requests: %v", hits.Load(), err)
-	}
+	require.ErrorIs(t, err, ErrTooManyRedirects)
+	assert.Equal(t, int32(2), hits.Load())
 }
