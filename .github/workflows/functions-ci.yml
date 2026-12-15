@@ -4,7 +4,14 @@ on:
   push:
     branches:
       - main
+    paths: &paths
+      - functions/**
+      - .github/workflows/functions-ci.yml
+      - .github/workflows/actions.lock
+      - .golangci-lint-version
+      - .golangci.yaml
   pull_request:
+    paths: *paths
 
 permissions:
   contents: read
@@ -20,10 +27,12 @@ jobs:
         working-directory: ./functions
     steps:
       - name: Check out repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@v7.0.0
         with:
           go-version-file: functions/go.mod
           cache-dependency-path: functions/go.sum
@@ -34,13 +43,13 @@ jobs:
           echo "GOLANGCI_LINT_VERSION=$(cat .golangci-lint-version)" >> $GITHUB_ENV
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        uses: golangci/golangci-lint-action@v9.3.0
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: functions
 
       - name: Run golangci-lint on the Vercel test app
-        uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        uses: golangci/golangci-lint-action@v9.3.0
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: functions/testing/vercel

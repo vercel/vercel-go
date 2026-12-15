@@ -1,0 +1,26 @@
+name: CI - GitHub Actions
+
+on:
+  push:
+    branches:
+      - main
+    paths: &paths
+      - .github/workflows/**
+      - .github/actions/**
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.0
+        with:
+          persist-credentials: false
+      - name: Lint GitHub Actions
+        run: pipx run zizmor==1.33.1 --offline .
