@@ -9,6 +9,7 @@ This repository contains a Go SDK for interacting with Vercel services. Currentl
 - [`github.com/vercel/vercel-go/cache`](/cache/README.md) reads and writes JSON values in Vercel Runtime Cache
 - [`github.com/vercel/vercel-go/functions`](/functions/README.md) reads deployment metadata and request headers, and keeps invocations active for background work
 - [`github.com/vercel/vercel-go/oidc`](/oidc/README.md) returns the Vercel OIDC token of the running workload
+- [`github.com/vercel/vercel-go/safehttp`](/safehttp/README.md) sends HTTP requests to user-selected public destinations with redirect and response limits
 - [`github.com/vercel/vercel-go/schedules`](/schedules/README.md) reads the details of a Vercel Schedules run inside a schedule command
 
 ## Develop
