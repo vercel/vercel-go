@@ -2,6 +2,7 @@ package safehttp
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -26,7 +27,10 @@ func (t *policyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		_ = resp.Body.Close()
 		return nil, err
 	}
-	resp.Body = &limitedBody{ReadCloser: resp.Body, remaining: t.maxResponseBytes}
+	resp.Body = &limitedBody{
+		Closer: resp.Body,
+		reader: io.LimitedReader{R: resp.Body, N: t.maxResponseBytes},
+	}
 	return resp, nil
 }
 
