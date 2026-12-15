@@ -11,15 +11,15 @@ import (
 
 var (
 	// ErrBlocked reports a request, destination, or transition rejected by policy.
-	ErrBlocked = errors.New("safehttp: blocked by policy")
+	ErrBlocked = errors.New("blocked by policy")
 	// ErrInvalidOptions reports a client configuration that cannot send requests.
-	ErrInvalidOptions = errors.New("safehttp: invalid client options")
+	ErrInvalidOptions = errors.New("invalid client options")
 	// ErrTooManyRedirects reports a redirect chain exceeding MaxRedirects.
-	ErrTooManyRedirects = errors.New("safehttp: too many redirects")
+	ErrTooManyRedirects = errors.New("too many redirects")
 	// ErrInvalidRedirect reports a missing, ambiguous, or malformed Location.
-	ErrInvalidRedirect = errors.New("safehttp: invalid redirect")
+	ErrInvalidRedirect = errors.New("invalid redirect")
 	// ErrResponseTooLarge is returned when a read would exceed MaxResponseBytes.
-	ErrResponseTooLarge = errors.New("safehttp: response too large")
+	ErrResponseTooLarge = errors.New("response too large")
 )
 
 // ClientOptions configures a client. Negative limits invalidate the client.
