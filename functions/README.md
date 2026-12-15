@@ -1,7 +1,7 @@
 # Vercel Functions helpers for Go
 
 `github.com/vercel/vercel-go/functions` reads what Vercel tells your Go code about a deployment and each request: the system environment variables, and the client's IP address and location. It also keeps a function's invocation active while background work finishes after the response.  
-It's the Go counterpart of `getEnv`, `ipAddress`, `geolocation`, and `waitUntil` in the JavaScript [`@vercel/functions`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package) package.
+It also records custom metrics. It's the Go counterpart of `getEnv`, `ipAddress`, `geolocation`, `waitUntil`, and `metric` in the JavaScript [`@vercel/functions`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package) package.
 
 See the [reference on pkg.go.dev](https://pkg.go.dev/github.com/vercel/vercel-go/functions) for the full API documentation.
 
@@ -151,6 +151,16 @@ if deadline, ok := functions.Deadline(ctx); ok && time.Until(deadline) < time.Mi
 `Handler` also removes the internal headers it reads, which identify the invocation and its deadline, so your handlers don't see them. It doesn't change any other request header or the request's context cancellation, and it passes the `http.ResponseWriter` through as is. On Vercel, it adds an internal response header that Vercel removes before the response reaches the client.
 
 In local development, and anywhere else Vercel isn't keeping invocations active, `Handler` and `WaitUntil` still work: tasks run in goroutines and nothing waits for them. `Deadline` reports false there, even if a request carries Vercel's deadline header, so clients can't set it. Calling `WaitUntil` with a plain context, or after the invocation has ended, behaves the same way. A nil task does nothing.
+
+## Record a custom metric
+
+Wrap your server with `Handler` as shown above, then call `Metric` with the request context or the context passed to a `WaitUntil` task:
+
+```go
+functions.Metric(r.Context(), "query.duration_ms", 100, map[string]string{"plan": "pro"})
+```
+
+Pass `nil` for no attributes. `Metric` does nothing in local development or when there is no active invocation on a supported runtime. See [Custom Metrics](https://vercel.com/docs/observability/custom-metrics) for limits and how to query your data.
 
 ## Test your code
 
