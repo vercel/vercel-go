@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -14,35 +15,77 @@ import (
 const (
 	tokenEnvironment     = "VERCEL_OIDC_TOKEN"      // #nosec G101 -- not a credential
 	tokenFileEnvironment = "VERCEL_OIDC_TOKEN_FILE" // #nosec G101 -- not a credential
+	tokenHeader          = "X-Vercel-Oidc-Token"    // #nosec G101 -- not a credential
 )
 
 // ErrNoToken reports that neither VERCEL_OIDC_TOKEN_FILE nor VERCEL_OIDC_TOKEN is set
 var ErrNoToken = errors.New("no Vercel OIDC token: " + tokenFileEnvironment + " and " + tokenEnvironment + " are not set")
 
-// GetTokenOptions configures GetToken
+// GetTokenOptions configures GetTokenFromEnv and GetTokenFromRequest
 type GetTokenOptions struct{}
 
-// GetToken returns the Vercel OIDC token of the running workload
+// GetTokenFromEnv returns the Vercel OIDC token of the running workload
 //
-// It reads the file VERCEL_OIDC_TOKEN_FILE points at when that variable is set, and VERCEL_OIDC_TOKEN otherwise. The file is read on every call, because the platform replaces the token in place. When the variable is set and the file can't be read, GetToken returns the error instead of falling back to VERCEL_OIDC_TOKEN
+// It reads the file VERCEL_OIDC_TOKEN_FILE points at when that variable is set, and VERCEL_OIDC_TOKEN otherwise. The file is read on every call, because the platform replaces the token in place. When the variable is set and the file can't be read, GetTokenFromEnv returns the error instead of falling back to VERCEL_OIDC_TOKEN
 //
-// GetToken returns ErrNoToken when neither variable is set, and an error when the token has expired
-func GetToken(_ context.Context, _ *GetTokenOptions) (string, error) {
+// GetTokenFromEnv returns ErrNoToken when neither variable is set, and an error when the token has expired
+func GetTokenFromEnv(_ context.Context, _ *GetTokenOptions) (string, error) {
 	token, source, err := readToken()
 	if err != nil {
 		return "", err
 	}
 
-	expiresAt, err := expiry(token)
+	err = checkToken(token, source)
 	if err != nil {
-		return "", fmt.Errorf("the token in %s is malformed: %w", source, err)
-	}
-
-	if !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
-		return "", fmt.Errorf("the token in %s expired at %s", source, expiresAt.UTC().Format(time.RFC3339))
+		return "", err
 	}
 
 	return token, nil
+}
+
+// GetTokenFromRequest returns the Vercel OIDC token of the workload that handles r
+//
+// It returns the token in the x-vercel-oidc-token header of r when there is one, and calls GetTokenFromEnv with the context of r otherwise. A handler that calls it gets a token whether the token arrives with the request or in the environment
+//
+// The token in the header is checked the way GetTokenFromEnv checks one. When it is malformed or has expired, GetTokenFromRequest returns an error instead of falling back to GetTokenFromEnv
+func GetTokenFromRequest(r *http.Request, options *GetTokenOptions) (string, error) {
+	if r == nil {
+		return "", errors.New("request is required")
+	}
+
+	// The header carries the token issued for this request, so it wins over the environment
+	token := strings.TrimSpace(r.Header.Get(tokenHeader))
+	if token != "" {
+		err := checkToken(token, "the x-vercel-oidc-token header")
+		if err != nil {
+			return "", err
+		}
+
+		return token, nil
+	}
+
+	token, err := GetTokenFromEnv(r.Context(), options)
+	if errors.Is(err, ErrNoToken) {
+		// ErrNoToken names only the variables, so the error adds the header that was read first
+		return "", fmt.Errorf("%w, and the request has no x-vercel-oidc-token header", err)
+	}
+
+	return token, err
+}
+
+// checkToken returns an error when the token is malformed or has expired
+// source names where the token came from, for the error
+func checkToken(token, source string) error {
+	expiresAt, err := expiry(token)
+	if err != nil {
+		return fmt.Errorf("the token in %s is malformed: %w", source, err)
+	}
+
+	if !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
+		return fmt.Errorf("the token in %s expired at %s", source, expiresAt.UTC().Format(time.RFC3339))
+	}
+
+	return nil
 }
 
 // readToken returns the token and the name of the variable it came from

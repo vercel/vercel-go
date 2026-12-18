@@ -21,7 +21,7 @@ import "github.com/vercel/vercel-go/oidc"
 ## Get the token
 
 ```go
-token, err := oidc.GetToken(ctx, nil)
+token, err := oidc.GetTokenFromEnv(ctx, nil)
 if err != nil {
 	return err
 }
@@ -29,14 +29,14 @@ if err != nil {
 req.Header.Set("Authorization", "Bearer "+token)
 ```
 
-`GetToken` reads the token from the environment:
+`GetTokenFromEnv` reads the token from the environment:
 
 1. The file that `VERCEL_OIDC_TOKEN_FILE` points to, when that variable is set
 2. `VERCEL_OIDC_TOKEN` otherwise
 
 Vercel sets the right one for you when your code runs on Vercel.
 
-A token is short-lived, so call `GetToken` each time you need one, and don't keep the result in a variable or a client.
+A token is short-lived, so call `GetTokenFromEnv` each time you need one, and don't keep the result in a variable or a client.
 
 ## In local development
 
@@ -45,22 +45,26 @@ A token is short-lived, so call `GetToken` each time you need one, and don't kee
 
 ## In a Vercel Function
 
-A Vercel Function also receives its token in the `x-vercel-oidc-token` header of each request. You can read the header first, and call `GetToken` when there is none:
+A Vercel Function also receives its token in the `x-vercel-oidc-token` header of each request. `GetTokenFromRequest` returns that token, and calls `GetTokenFromEnv` when the request has none:
 
 ```go
-token := r.Header.Get("X-Vercel-Oidc-Token")
-if token == "" {
-	var err error
-	token, err = oidc.GetToken(r.Context(), nil)
+func handler(w http.ResponseWriter, r *http.Request) {
+	token, err := oidc.GetTokenFromRequest(r, nil)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+
+	// Send the token to the service you call
 }
 ```
 
+Call it in every request, because each request carries its own token.
+
 ## Errors
 
-- `oidc.ErrNoToken`: neither variable is set. On Vercel, check that [OIDC federation](https://vercel.com/docs/oidc) is enabled for the project. Locally, see [In local development](#in-local-development).
-- An error wrapping `fs.ErrNotExist`: `VERCEL_OIDC_TOKEN_FILE` is set, but the file doesn't exist. `GetToken` doesn't fall back to `VERCEL_OIDC_TOKEN` in that case.
-- An error that the token expired. Locally, run `vercel env pull` again.
+`GetTokenFromEnv` and `GetTokenFromRequest` return the same errors:
+
+- `oidc.ErrNoToken`: there is no token. Neither variable is set and, for `GetTokenFromRequest`, the request has no `x-vercel-oidc-token` header. On Vercel, check that [OIDC federation](https://vercel.com/docs/oidc) is enabled for the project. Locally, see [In local development](#in-local-development).
+- An error wrapping `fs.ErrNotExist`: `VERCEL_OIDC_TOKEN_FILE` is set, but the file doesn't exist. Neither function falls back to `VERCEL_OIDC_TOKEN` in that case.
+- An error that the token expired. The message says where the token came from. Neither function falls back to another token in that case. In local development, the token expires after 12 hours, so run `vercel env pull` to get a new one.
