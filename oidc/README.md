@@ -41,7 +41,7 @@ A token is short-lived, so call `GetToken` each time you need one, and don't kee
 ## In local development
 
 - **With `vercel dev`**, the Vercel CLI sets `VERCEL_OIDC_TOKEN` for you.
-- **With your own command**, such as `go run .`, run `vercel env pull` to write `VERCEL_OIDC_TOKEN` to `.env.local`, then load that file into your environment. The development token expires after 12 hours, so pull again when it does.
+- **With your own command**, such as `go run .`, link the directory with `vercel link`. When `VERCEL_OIDC_TOKEN` is missing or expired, `GetToken` reuses an unexpired cached token for the linked project or runs `vercel project token` to refresh it and saves the new token on disk.
 
 ## In a Vercel Function
 
@@ -61,6 +61,6 @@ if token == "" {
 
 ## Errors
 
-- `oidc.ErrNoToken`: neither variable is set. On Vercel, check that [OIDC federation](https://vercel.com/docs/oidc) is enabled for the project. Locally, see [In local development](#in-local-development).
-- An error wrapping `fs.ErrNotExist`: `VERCEL_OIDC_TOKEN_FILE` is set, but the file doesn't exist. `GetToken` doesn't fall back to `VERCEL_OIDC_TOKEN` in that case.
-- An error that the token expired. Locally, run `vercel env pull` again.
+- `oidc.ErrNoToken`: neither variable is set and no linked local project was found. On Vercel, check that [OIDC federation](https://vercel.com/docs/oidc) is enabled for the project. Locally, see [In local development](#in-local-development).
+- An error wrapping `fs.ErrNotExist`: `VERCEL_OIDC_TOKEN_FILE` is set, but the file doesn't exist. `GetToken` doesn't fall back to `VERCEL_OIDC_TOKEN` or local refresh in that case.
+- An error that the token expired (when `VERCEL_OIDC_TOKEN_FILE` holds an expired token, or when `VERCEL_OIDC_TOKEN` expired outside a linked local project).

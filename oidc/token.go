@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -16,7 +17,7 @@ const (
 	tokenFileEnvironment = "VERCEL_OIDC_TOKEN_FILE" // #nosec G101 -- not a credential
 )
 
-// ErrNoToken reports that neither VERCEL_OIDC_TOKEN_FILE nor VERCEL_OIDC_TOKEN is set
+// ErrNoToken reports that no OIDC token is available in the environment and no linked local project was found
 var ErrNoToken = errors.New("no Vercel OIDC token: " + tokenFileEnvironment + " and " + tokenEnvironment + " are not set")
 
 // GetTokenOptions configures GetToken
@@ -26,11 +27,15 @@ type GetTokenOptions struct{}
 //
 // It reads the file VERCEL_OIDC_TOKEN_FILE points at when that variable is set, and VERCEL_OIDC_TOKEN otherwise. The file is read on every call, because the platform replaces the token in place. When the variable is set and the file can't be read, GetToken returns the error instead of falling back to VERCEL_OIDC_TOKEN
 //
-// GetToken returns ErrNoToken when neither variable is set, and an error when the token has expired
-func GetToken(_ context.Context, _ *GetTokenOptions) (string, error) {
+// When VERCEL_OIDC_TOKEN_FILE is not set and VERCEL_OIDC_TOKEN is missing or expired, GetToken checks for a linked local project (.vercel/project.json) and refreshes the token via the Vercel CLI (reusing an unexpired cached token on disk and falling back to auth.json only for legacy file-backed logins). Without a linked local project, it returns ErrNoToken or the expiry error
+func GetToken(ctx context.Context, _ *GetTokenOptions) (string, error) {
 	token, source, err := readToken()
 	if err != nil {
-		return "", err
+		if !errors.Is(err, ErrNoToken) {
+			return "", err
+		}
+
+		return tryLocalRefresh(ctx, err)
 	}
 
 	expiresAt, err := expiry(token)
@@ -39,7 +44,12 @@ func GetToken(_ context.Context, _ *GetTokenOptions) (string, error) {
 	}
 
 	if !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
-		return "", fmt.Errorf("the token in %s expired at %s", source, expiresAt.UTC().Format(time.RFC3339))
+		expiredErr := fmt.Errorf("the token in %s expired at %s", source, expiresAt.UTC().Format(time.RFC3339))
+		if source == tokenEnvironment {
+			return tryLocalRefresh(ctx, expiredErr)
+		}
+
+		return "", expiredErr
 	}
 
 	return token, nil
@@ -107,6 +117,10 @@ func expiry(token string) (time.Time, error) {
 
 	if claims.Exp == nil {
 		return time.Time{}, nil
+	}
+
+	if math.IsNaN(*claims.Exp) || math.IsInf(*claims.Exp, 0) {
+		return time.Time{}, errors.New("invalid exp claim")
 	}
 
 	// The value is clamped before the conversion, because one that overflows has an implementation-specific result
