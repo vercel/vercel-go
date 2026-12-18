@@ -44,13 +44,13 @@ func requestWithToken(token string) *http.Request {
 	return r
 }
 
-func TestGetTokenReadsTheFileOnEveryCall(t *testing.T) {
+func TestGetTokenFromEnvReadsTheFileOnEveryCall(t *testing.T) {
 	first := jwt(time.Now().Add(time.Hour))
 	path := writeTokenFile(t, first+"\n")
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", path)
 	t.Setenv("VERCEL_OIDC_TOKEN", "stale")
 
-	got, err := oidc.GetToken(context.Background(), nil)
+	got, err := oidc.GetTokenFromEnv(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, first, got)
 
@@ -58,39 +58,39 @@ func TestGetTokenReadsTheFileOnEveryCall(t *testing.T) {
 	second := jwt(time.Now().Add(2 * time.Hour))
 	require.NoError(t, os.WriteFile(path, []byte(second), 0o600))
 
-	got, err = oidc.GetToken(context.Background(), &oidc.GetTokenOptions{})
+	got, err = oidc.GetTokenFromEnv(context.Background(), &oidc.GetTokenOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, second, got)
 }
 
-func TestGetTokenFallsBackToTheEnvironmentToken(t *testing.T) {
+func TestGetTokenFromEnvFallsBackToTheEnvironmentToken(t *testing.T) {
 	want := jwt(time.Now().Add(time.Hour))
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", "")
 	t.Setenv("VERCEL_OIDC_TOKEN", want)
 
-	got, err := oidc.GetToken(context.Background(), nil)
+	got, err := oidc.GetTokenFromEnv(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 }
 
-func TestGetTokenWithoutAToken(t *testing.T) {
+func TestGetTokenFromEnvWithoutAToken(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", "")
 	t.Setenv("VERCEL_OIDC_TOKEN", "")
 
-	_, err := oidc.GetToken(context.Background(), nil)
+	_, err := oidc.GetTokenFromEnv(context.Background(), nil)
 	require.ErrorIs(t, err, oidc.ErrNoToken)
 }
 
 // A missing token file is an error, and the environment token must not stand in for it
-func TestGetTokenDoesNotFallBackWhenTheFileIsMissing(t *testing.T) {
+func TestGetTokenFromEnvDoesNotFallBackWhenTheFileIsMissing(t *testing.T) {
 	t.Setenv("VERCEL_OIDC_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("VERCEL_OIDC_TOKEN", jwt(time.Now().Add(time.Hour)))
 
-	_, err := oidc.GetToken(context.Background(), nil)
+	_, err := oidc.GetTokenFromEnv(context.Background(), nil)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
-func TestGetTokenAcceptsAnyNumericExpiry(t *testing.T) {
+func TestGetTokenFromEnvAcceptsAnyNumericExpiry(t *testing.T) {
 	inAnHour := time.Now().Add(time.Hour).Unix()
 
 	tests := map[string]string{
@@ -105,14 +105,14 @@ func TestGetTokenAcceptsAnyNumericExpiry(t *testing.T) {
 			want := jwtWithPayload(payload)
 			t.Setenv("VERCEL_OIDC_TOKEN_FILE", writeTokenFile(t, want))
 
-			got, err := oidc.GetToken(context.Background(), nil)
+			got, err := oidc.GetTokenFromEnv(context.Background(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, want, got)
 		})
 	}
 }
 
-func TestGetTokenRejectsUnusableTokens(t *testing.T) {
+func TestGetTokenFromEnvRejectsUnusableTokens(t *testing.T) {
 	tests := map[string]struct {
 		content string
 		want    string
@@ -130,7 +130,7 @@ func TestGetTokenRejectsUnusableTokens(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("VERCEL_OIDC_TOKEN_FILE", writeTokenFile(t, test.content))
 
-			_, err := oidc.GetToken(context.Background(), nil)
+			_, err := oidc.GetTokenFromEnv(context.Background(), nil)
 			require.ErrorContains(t, err, test.want)
 		})
 	}
@@ -156,7 +156,7 @@ func TestGetTokenFromRequestIgnoresTheEnvironmentWhenTheHeaderHasAToken(t *testi
 	assert.Equal(t, want, got)
 }
 
-func TestGetTokenFromRequestFallsBackToGetToken(t *testing.T) {
+func TestGetTokenFromRequestFallsBackToGetTokenFromEnv(t *testing.T) {
 	headers := map[string]string{
 		"no header":    "",
 		"blank header": " ",

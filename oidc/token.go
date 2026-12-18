@@ -24,15 +24,15 @@ const tokenHeaderSource = "the x-vercel-oidc-token header" // #nosec G101 -- not
 // ErrNoToken reports that neither VERCEL_OIDC_TOKEN_FILE nor VERCEL_OIDC_TOKEN is set
 var ErrNoToken = errors.New("no Vercel OIDC token: " + tokenFileEnvironment + " and " + tokenEnvironment + " are not set")
 
-// GetTokenOptions configures GetToken and GetTokenFromRequest
+// GetTokenOptions configures GetTokenFromEnv and GetTokenFromRequest
 type GetTokenOptions struct{}
 
-// GetToken returns the Vercel OIDC token of the running workload
+// GetTokenFromEnv returns the Vercel OIDC token of the running workload
 //
-// It reads the file VERCEL_OIDC_TOKEN_FILE points at when that variable is set, and VERCEL_OIDC_TOKEN otherwise. The file is read on every call, because the platform replaces the token in place. When the variable is set and the file can't be read, GetToken returns the error instead of falling back to VERCEL_OIDC_TOKEN
+// It reads the file VERCEL_OIDC_TOKEN_FILE points at when that variable is set, and VERCEL_OIDC_TOKEN otherwise. The file is read on every call, because the platform replaces the token in place. When the variable is set and the file can't be read, GetTokenFromEnv returns the error instead of falling back to VERCEL_OIDC_TOKEN
 //
-// GetToken returns ErrNoToken when neither variable is set, and an error when the token has expired
-func GetToken(_ context.Context, _ *GetTokenOptions) (string, error) {
+// GetTokenFromEnv returns ErrNoToken when neither variable is set, and an error when the token has expired
+func GetTokenFromEnv(_ context.Context, _ *GetTokenOptions) (string, error) {
 	token, source, err := readToken()
 	if err != nil {
 		return "", err
@@ -48,9 +48,9 @@ func GetToken(_ context.Context, _ *GetTokenOptions) (string, error) {
 
 // GetTokenFromRequest returns the Vercel OIDC token of the workload that handles r
 //
-// It returns the token in the x-vercel-oidc-token header of r when there is one, and calls GetToken with the context of r otherwise. A handler that calls it gets a token whether the token arrives with the request or in the environment
+// It returns the token in the x-vercel-oidc-token header of r when there is one, and calls GetTokenFromEnv with the context of r otherwise. A handler that calls it gets a token whether the token arrives with the request or in the environment
 //
-// The token in the header is checked the way GetToken checks one. When it is malformed or has expired, GetTokenFromRequest returns an error instead of falling back to GetToken
+// The token in the header is checked the way GetTokenFromEnv checks one. When it is malformed or has expired, GetTokenFromRequest returns an error instead of falling back to GetTokenFromEnv
 func GetTokenFromRequest(r *http.Request, options *GetTokenOptions) (string, error) {
 	if r == nil {
 		return "", errors.New("request is required")
@@ -67,7 +67,7 @@ func GetTokenFromRequest(r *http.Request, options *GetTokenOptions) (string, err
 		return token, nil
 	}
 
-	token, err := GetToken(r.Context(), options)
+	token, err := GetTokenFromEnv(r.Context(), options)
 	if errors.Is(err, ErrNoToken) {
 		// ErrNoToken names only the variables, so the error adds the header that was read first
 		return "", fmt.Errorf("%w, and the request has no x-vercel-oidc-token header", err)

@@ -21,7 +21,7 @@ import "github.com/vercel/vercel-go/oidc"
 ## Get the token
 
 ```go
-token, err := oidc.GetToken(ctx, nil)
+token, err := oidc.GetTokenFromEnv(ctx, nil)
 if err != nil {
 	return err
 }
@@ -29,14 +29,14 @@ if err != nil {
 req.Header.Set("Authorization", "Bearer "+token)
 ```
 
-`GetToken` reads the token from the environment:
+`GetTokenFromEnv` reads the token from the environment:
 
 1. The file that `VERCEL_OIDC_TOKEN_FILE` points to, when that variable is set
 2. `VERCEL_OIDC_TOKEN` otherwise
 
 Vercel sets the right one for you when your code runs on Vercel.
 
-A token is short-lived, so call `GetToken` each time you need one, and don't keep the result in a variable or a client.
+A token is short-lived, so call `GetTokenFromEnv` each time you need one, and don't keep the result in a variable or a client.
 
 ## In local development
 
@@ -45,7 +45,7 @@ A token is short-lived, so call `GetToken` each time you need one, and don't kee
 
 ## In a Vercel Function
 
-A Vercel Function also receives its token in the `x-vercel-oidc-token` header of each request. `GetTokenFromRequest` returns that token, and calls `GetToken` when the request has none:
+A Vercel Function also receives its token in the `x-vercel-oidc-token` header of each request. `GetTokenFromRequest` returns that token, and calls `GetTokenFromEnv` when the request has none:
 
 ```go
 func handler(w http.ResponseWriter, r *http.Request) {
@@ -63,7 +63,7 @@ Call it in every request, because each request carries its own token.
 
 ## Errors
 
-`GetToken` and `GetTokenFromRequest` return the same errors:
+`GetTokenFromEnv` and `GetTokenFromRequest` return the same errors:
 
 - `oidc.ErrNoToken`: there is no token. Neither variable is set and, for `GetTokenFromRequest`, the request has no `x-vercel-oidc-token` header. On Vercel, check that [OIDC federation](https://vercel.com/docs/oidc) is enabled for the project. Locally, see [In local development](#in-local-development).
 - An error wrapping `fs.ErrNotExist`: `VERCEL_OIDC_TOKEN_FILE` is set, but the file doesn't exist. Neither function falls back to `VERCEL_OIDC_TOKEN` in that case.

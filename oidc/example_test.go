@@ -10,7 +10,7 @@ import (
 	"github.com/vercel/vercel-go/oidc"
 )
 
-func ExampleGetToken() {
+func ExampleGetTokenFromEnv() {
 	// Vercel sets the token. The example sets one so that it runs anywhere
 	err := os.Setenv("VERCEL_OIDC_TOKEN", "header.e30.signature")
 	if err != nil {
@@ -22,7 +22,7 @@ func ExampleGetToken() {
 		panic(err)
 	}
 
-	token, err := oidc.GetToken(context.Background(), nil)
+	token, err := oidc.GetTokenFromEnv(context.Background(), nil)
 	if err != nil {
 		panic(err)
 	}
