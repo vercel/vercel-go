@@ -18,9 +18,6 @@ const (
 	tokenHeader          = "X-Vercel-Oidc-Token"    // #nosec G101 -- not a credential
 )
 
-// tokenHeaderSource names the header in an error, spelled the way the platform documents it
-const tokenHeaderSource = "the x-vercel-oidc-token header" // #nosec G101 -- not a credential
-
 // ErrNoToken reports that neither VERCEL_OIDC_TOKEN_FILE nor VERCEL_OIDC_TOKEN is set
 var ErrNoToken = errors.New("no Vercel OIDC token: " + tokenFileEnvironment + " and " + tokenEnvironment + " are not set")
 
@@ -59,7 +56,7 @@ func GetTokenFromRequest(r *http.Request, options *GetTokenOptions) (string, err
 	// The header carries the token issued for this request, so it wins over the environment
 	token := strings.TrimSpace(r.Header.Get(tokenHeader))
 	if token != "" {
-		err := checkToken(token, tokenHeaderSource)
+		err := checkToken(token, "the x-vercel-oidc-token header")
 		if err != nil {
 			return "", err
 		}
