@@ -102,7 +102,10 @@ func newValidationError(parameter, problem string) *ValidationError {
 // authenticates as the workload: it sends the Vercel OIDC token of the
 // workload as a bearer token. That token comes from the file
 // VERCEL_OIDC_TOKEN_FILE points at, or else from VERCEL_OIDC_TOKEN, and is read
-// again for every operation, because the platform replaces it in place.
+// again for every operation, because the platform replaces it in place. The
+// client sends the token only to an https endpoint: New returns an error when
+// RUNTIME_CACHE_ENDPOINT is an http URL and the client would authenticate as
+// the workload.
 //
 // A Vercel Function has no token in its environment. Use NewFromRequest there.
 func New(options *ClientOptions) (*Client, error) {
@@ -159,6 +162,14 @@ func newClient(requestToken string, options *ClientOptions) (*Client, error) {
 			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "is not set, and no Vercel OIDC token is available to authenticate with instead")
 		}
 		token = func(ctx context.Context) (string, error) { return oidc.GetToken(ctx, nil) }
+	}
+	// The token of the workload is valid for other Vercel services too, and
+	// the endpoint comes from the environment, so a mistake there must not
+	// send the token unencrypted. Configured headers may still go to an http
+	// endpoint, as before: the environment that names the endpoint also
+	// chooses them.
+	if token != nil && u.Scheme != "https" {
+		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must be an https URL for a client that authenticates with the Vercel OIDC token of the workload, so that the token is never sent unencrypted")
 	}
 	var opts ClientOptions
 	if options != nil {

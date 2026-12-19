@@ -191,6 +191,51 @@ func TestWorkloadIdentityRequiresAToken(t *testing.T) {
 	}
 }
 
+// The token of the workload is valid for other Vercel services, so the client
+// refuses an endpoint that would receive it unencrypted.
+func TestWorkloadIdentityRequiresHTTPS(t *testing.T) {
+	for name, create := range map[string]func(t *testing.T) (*Client, error){
+		"New": func(*testing.T) (*Client, error) { return New(nil) },
+		"NewFromRequest": func(t *testing.T) (*Client, error) {
+			t.Helper()
+
+			return NewFromRequest(requestWithToken(t, validToken("request")), nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setWorkloadEnvironment(t, "VERCEL_OIDC_TOKEN", validToken("workload"))
+			t.Setenv("RUNTIME_CACHE_ENDPOINT", "http://cache.test/v1/suspense-cache/")
+			_, err := create(t)
+			var validation *ValidationError
+			require.ErrorAs(t, err, &validation)
+			require.Equal(t, "RUNTIME_CACHE_ENDPOINT", validation.Parameter)
+			require.ErrorContains(t, err, "https")
+		})
+	}
+
+	t.Run("configured headers", func(t *testing.T) {
+		// The environment chooses these headers for the endpoint it names, so
+		// an http endpoint stays usable, and gets no token.
+		setWorkloadEnvironment(t, "VERCEL_OIDC_TOKEN", validToken("workload"))
+		t.Setenv("RUNTIME_CACHE_ENDPOINT", "http://cache.test/v1/suspense-cache/")
+		t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
+		transport := &mockTransport{t: t, handlers: []func(*http.Request) *http.Response{
+			func(req *http.Request) *http.Response {
+				require.Equal(t, "http", req.URL.Scheme)
+				require.Empty(t, req.Header.Get("Authorization"))
+
+				return mockResponse(http.StatusOK, "null", freshHeaders())
+			},
+		}}
+		client, err := New(&ClientOptions{HTTPClient: &http.Client{Transport: transport}})
+		require.NoError(t, err)
+
+		_, err = client.Get(t.Context(), "key", nil)
+		require.NoError(t, err)
+		transport.assertDone()
+	})
+}
+
 func TestConfiguredHeadersPrecedeWorkloadIdentity(t *testing.T) {
 	for name, create := range map[string]func(t *testing.T, options *ClientOptions) (*Client, error){
 		"New": func(_ *testing.T, options *ClientOptions) (*Client, error) { return New(options) },
