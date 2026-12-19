@@ -9,10 +9,6 @@ linters:
       - path: (blob|functions)/testing/vercel/go\.mod
         linters:
           - gomoddirectives
-      # The cache module must build against the oidc module of this working tree, which has no published version yet
-      - path: ^cache/go\.mod$
-        linters:
-          - gomoddirectives
 
   enable: []
 
