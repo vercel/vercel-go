@@ -16,7 +16,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/vercel/vercel-go/oidc"
 )
+
+// oidcTokenHeader carries the Vercel OIDC token of a Vercel Function, which
+// receives it with each request.
+const oidcTokenHeader = "X-Vercel-Oidc-Token" // #nosec G101 -- not a credential
 
 // ClientOptions configures a client. Its zero value selects all defaults.
 type ClientOptions struct {
@@ -47,6 +53,10 @@ type Client struct {
 	hash       func(string) string
 	timeout    time.Duration
 	httpClient *http.Client
+	// token returns the Vercel OIDC token that authenticates a request as the
+	// workload. It is nil when the environment configures the request headers
+	// instead.
+	token func(context.Context) (string, error)
 }
 
 // ErrNotFound reports a missing or non-fresh cache entry.
@@ -85,7 +95,37 @@ func newValidationError(parameter, problem string) *ValidationError {
 }
 
 // New creates a client. It returns an error when Runtime Cache is unavailable.
+//
+// The client sends its requests to RUNTIME_CACHE_ENDPOINT. When
+// RUNTIME_CACHE_HEADERS is set, the client sends those headers with every
+// request, and they say how the request is authenticated. Otherwise the client
+// authenticates as the workload: it sends the Vercel OIDC token of the
+// workload as a bearer token. That token comes from the file
+// VERCEL_OIDC_TOKEN_FILE points at, or else from VERCEL_OIDC_TOKEN, and is read
+// again for every operation, because the platform replaces it in place.
+//
+// A Vercel Function has no token in its environment. Use NewFromRequest there.
 func New(options *ClientOptions) (*Client, error) {
+	return newClient("", options)
+}
+
+// NewFromRequest creates a client for the handler of r. It is New, except that
+// a client that authenticates as the workload does so with the Vercel OIDC
+// token of r.
+//
+// A Vercel Function receives its token in the x-vercel-oidc-token header of
+// each request. The header is read once here, so create a client for every
+// request. When r has no such header, the client is the one New creates.
+func NewFromRequest(r *http.Request, options *ClientOptions) (*Client, error) {
+	if r == nil {
+		return nil, newValidationError("r", "must not be nil")
+	}
+	return newClient(strings.TrimSpace(r.Header.Get(oidcTokenHeader)), options)
+}
+
+// newClient creates a client. requestToken is the Vercel OIDC token of the
+// request the client is for, or empty when there is none.
+func newClient(requestToken string, options *ClientOptions) (*Client, error) {
 	if os.Getenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE") == "true" {
 		return nil, newValidationError("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "is true, which disables Runtime Cache")
 	}
@@ -97,9 +137,28 @@ func New(options *ClientOptions) (*Client, error) {
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(endpoint, "#") {
 		return nil, newValidationError("RUNTIME_CACHE_ENDPOINT", "must not contain user info, a query, or a fragment")
 	}
-	headers, err := parseHeaders(os.Getenv("RUNTIME_CACHE_HEADERS"))
-	if err != nil {
-		return nil, err
+	// The environment either configures the headers of every request, which
+	// say how it is authenticated, or leaves the client to authenticate as the
+	// workload.
+	headers := make(http.Header)
+	var token func(context.Context) (string, error)
+	switch encoded := os.Getenv("RUNTIME_CACHE_HEADERS"); {
+	case encoded != "":
+		headers, err = parseHeaders(encoded)
+		if err != nil {
+			return nil, err
+		}
+	case requestToken != "":
+		token = func(context.Context) (string, error) { return requestToken, nil }
+	default:
+		// Only a workload with no token at all is rejected here. A token that
+		// can't be read yet, or has expired, may be in place by the time of
+		// the first operation, which reports it otherwise.
+		_, err = oidc.GetToken(context.Background(), nil)
+		if errors.Is(err, oidc.ErrNoToken) {
+			return nil, newValidationError("RUNTIME_CACHE_HEADERS", "is not set, and no Vercel OIDC token is available to authenticate with instead")
+		}
+		token = func(ctx context.Context) (string, error) { return oidc.GetToken(ctx, nil) }
 	}
 	var opts ClientOptions
 	if options != nil {
@@ -147,6 +206,7 @@ func New(options *ClientOptions) (*Client, error) {
 		hash:       opts.KeyHashFunction,
 		timeout:    opts.Timeout,
 		httpClient: client,
+		token:      token,
 	}, nil
 }
 
@@ -248,6 +308,14 @@ func (c *Client) request(parentCtx context.Context, operation, method, target st
 	req.Header = c.headers.Clone()
 	for key, values := range headers {
 		req.Header[key] = append([]string(nil), values...)
+	}
+	if c.token != nil {
+		var token string
+		token, err = c.token(ctx)
+		if err != nil {
+			return fmt.Errorf("authentication for operation %q failed: %w", operation, err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := c.httpClient.Do(req)
 	if err != nil {
