@@ -479,6 +479,7 @@ func TestPutMultipartFailureSequencing(t *testing.T) {
 			require.Equal(t, "create", req.Header.Get("X-Mpu-Action"))
 			return mockResponse(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable"}}`, nil)
 		})
+		client.retries = 0
 		_, err := client.PutStream(t.Context(), "data.bin", body, &PutOptions{
 			Multipart: true,
 			OnUploadProgress: func(progress UploadProgress) {
@@ -505,6 +506,7 @@ func TestPutMultipartFailureSequencing(t *testing.T) {
 				return mockResponse(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable"}}`, nil)
 			},
 		)
+		client.retries = 0
 		_, err := client.PutStream(t.Context(), "data.bin", body, &PutOptions{
 			Multipart: true,
 			OnUploadProgress: func(progress UploadProgress) {
@@ -531,6 +533,7 @@ func TestPutMultipartFailureSequencing(t *testing.T) {
 				return mockResponse(http.StatusServiceUnavailable, `{"error":{"code":"service_unavailable"}}`, nil)
 			},
 		)
+		client.retries = 0
 		result, err := client.PutStream(t.Context(), "data.bin", strings.NewReader("content"), &PutOptions{
 			Multipart: true,
 			OnUploadProgress: func(progress UploadProgress) {
