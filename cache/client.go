@@ -118,7 +118,10 @@ func New(options *ClientOptions) (*Client, error) {
 //
 // A Vercel Function receives its token in the x-vercel-oidc-token header of
 // each request. The header is read once here, so create a client for every
-// request. When r has no such header, the client is the one New creates.
+// request. If the header is missing, NewFromRequest behaves like New.
+//
+// Use NewFromRequest only if you can trust the header to contain your
+// workload's token. Otherwise, use New to get credentials from the environment.
 func NewFromRequest(r *http.Request, options *ClientOptions) (*Client, error) {
 	if r == nil {
 		return nil, newValidationError("r", "must not be nil")
