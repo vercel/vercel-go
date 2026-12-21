@@ -163,6 +163,49 @@ func TestManagementValidationAvoidsRequests(t *testing.T) {
 			parameter: "urlsOrPathnames",
 			errorText: "URL or pathname cannot be empty",
 		},
+		{
+			name: "dotted head pathname",
+			call: func(client *Client) error {
+				_, err := client.Head(t.Context(), "dir/../parent.txt", nil)
+				return err
+			},
+			parameter: "urlOrPathname",
+			errorText: `"." or ".." segments`,
+		},
+		{
+			name: "dotted head URL",
+			call: func(client *Client) error {
+				_, err := client.Head(t.Context(), "https://storeid.public.blob.vercel-storage.com/dir/%2e%2e/parent.txt", nil)
+				return err
+			},
+			parameter: "urlOrPathname",
+			errorText: `"." or ".." segments`,
+		},
+		{
+			name: "dotted URL with an uppercase scheme",
+			call: func(client *Client) error {
+				_, err := client.Head(t.Context(), "HTTPS://storeid.public.blob.vercel-storage.com/dir/%2e%2e/parent.txt", nil)
+				return err
+			},
+			parameter: "urlOrPathname",
+			errorText: `"." or ".." segments`,
+		},
+		{
+			name: "dotted delete target",
+			call: func(client *Client) error {
+				return client.Delete(t.Context(), "https://storeid.public.blob.vercel-storage.com/dir/../parent.txt", nil)
+			},
+			parameter: "urlOrPathname",
+			errorText: `"." or ".." segments`,
+		},
+		{
+			name: "dotted delete member",
+			call: func(client *Client) error {
+				return client.DeleteMany(t.Context(), []string{"one", "dir/./two"}, nil)
+			},
+			parameter: "urlsOrPathnames",
+			errorText: `"." or ".." segments`,
+		},
 	}
 
 	for _, test := range tests {

@@ -345,6 +345,33 @@ func TestWriteValidationAvoidsRequestsAndBodyReads(t *testing.T) {
 			errorText: `pathname cannot contain "//"`,
 		},
 		{
+			name: "dot segment",
+			call: func(client *Client, body io.Reader) error {
+				_, err := client.PutStream(t.Context(), "dir/../a.txt", body, nil)
+				return err
+			},
+			parameter: "pathname",
+			errorText: `pathname cannot contain "." or ".." segments`,
+		},
+		{
+			name: "control character",
+			call: func(client *Client, body io.Reader) error {
+				_, err := client.PutStream(t.Context(), "line\nbreak.txt", body, nil)
+				return err
+			},
+			parameter: "pathname",
+			errorText: "pathname cannot contain control characters",
+		},
+		{
+			name: "dotted copy source",
+			call: func(client *Client, _ io.Reader) error {
+				_, err := client.Copy(t.Context(), "https://storeid.public.blob.vercel-storage.com/dir/../source.txt", "a.txt", nil)
+				return err
+			},
+			parameter: "fromURL",
+			errorText: `"." or ".." segments`,
+		},
+		{
 			name: "negative cache age",
 			call: func(client *Client, body io.Reader) error {
 				_, err := client.PutStream(t.Context(), "a.txt", body, &PutOptions{CacheControlMaxAge: -time.Minute})
@@ -707,7 +734,10 @@ func TestGetStreamValidatesAddressingBeforeTransport(t *testing.T) {
 		{name: "empty target", client: newMockClientWithoutHandlers, target: "", parameter: "urlOrPathname", errorText: "URL or pathname is required"},
 		{name: "malformed URL", client: newMockClientWithoutHandlers, target: "https://%", parameter: "urlOrPathname", errorText: "parse blob URL"},
 		{name: "foreign URL", client: newMockClientWithoutHandlers, target: "https://example.com/a.txt", parameter: "urlOrPathname", errorText: "URL does not point to a Vercel Blob store"},
+		{name: "unencrypted private URL", client: newMockClientWithoutHandlers, target: "http://storeid.private.blob.vercel-storage.com/a.txt", parameter: "urlOrPathname", errorText: "a private blob URL must use https"},
 		{name: "double slash pathname", client: newMockClientWithoutHandlers, target: "a//b", parameter: "pathname", errorText: `pathname cannot contain "//"`},
+		{name: "dotted pathname", client: newMockClientWithoutHandlers, target: "dir/../a.txt", parameter: "pathname", errorText: `"." or ".." segments`},
+		{name: "dotted URL", client: newMockClientWithoutHandlers, target: `https://storeid.public.blob.vercel-storage.com/dir\..\a.txt`, parameter: "urlOrPathname", errorText: `"." or ".." segments`},
 		{name: "missing store ID", client: newOIDCClientWithoutStore, target: "a.txt", parameter: "urlOrPathname", errorText: "a store ID is required when downloading by pathname"},
 	}
 
@@ -771,6 +801,69 @@ func TestGetStreamSupportsFullURLsHeadersAndMetadataFallbacks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, responseBody.closeCalls)
 	transport.assertDone()
+}
+
+func TestGetSendsTheTokenOnlyToPrivateBlobs(t *testing.T) {
+	const authorization = "Bearer vercel_blob_rw_storeid_secret"
+	tests := []struct {
+		name          string
+		access        Access
+		target        string
+		authorization string
+	}{
+		{name: "public pathname", access: AccessPublic, target: "a.txt"},
+		{name: "public URL", access: AccessPublic, target: "https://storeid.public.blob.vercel-storage.com/a.txt"},
+		{name: "unencrypted public URL", access: AccessPublic, target: "http://storeid.public.blob.vercel-storage.com/a.txt"},
+		{name: "private URL from a public client", access: AccessPublic, target: "https://storeid.private.blob.vercel-storage.com/a.txt", authorization: authorization},
+		{name: "uppercase private host", access: AccessPublic, target: "https://storeid.PRIVATE.Blob.Vercel-Storage.com/a.txt", authorization: authorization},
+		{name: "public URL from a private client", access: AccessPrivate, target: "https://storeid.public.blob.vercel-storage.com/a.txt"},
+		{name: "private pathname", access: AccessPrivate, target: "a.txt", authorization: authorization},
+		{name: "URL naming no access from a private client", access: AccessPrivate, target: "https://storeid.blob.vercel-storage.com/a.txt", authorization: authorization},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client, transport := newMockClientWithAccess(t, test.access, func(req *http.Request) *http.Response {
+				require.Equal(t, test.authorization, req.Header.Get("Authorization"))
+				return mockResponse(http.StatusOK, "content", nil)
+			})
+
+			downloaded, err := client.Get(t.Context(), test.target, nil)
+			require.NoError(t, err)
+			require.Equal(t, "content", string(downloaded.Data))
+			transport.assertDone()
+		})
+	}
+}
+
+func TestGetByPathnameEscapesEachSegment(t *testing.T) {
+	tests := []struct {
+		pathname    string
+		escapedPath string
+	}{
+		{pathname: "dir/q?x=1#y.txt", escapedPath: "dir/q%3Fx%3D1%23y.txt"},
+		{pathname: "a%20b.txt", escapedPath: "a%2520b.txt"},
+		{pathname: `back\slash.txt`, escapedPath: "back%5Cslash.txt"},
+		{pathname: "plus+sign & ampersand=.txt", escapedPath: "plus%2Bsign%20%26%20ampersand%3D.txt"},
+		{pathname: "folder name/héllo wörld (1).txt", escapedPath: "folder%20name/h%C3%A9llo%20w%C3%B6rld%20(1).txt"},
+		{pathname: "unreserved-_.!~*'().txt", escapedPath: "unreserved-_.!~*'().txt"},
+		{pathname: "folder/", escapedPath: "folder/"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.pathname, func(t *testing.T) {
+			client, transport := newMockClient(t, func(req *http.Request) *http.Response {
+				require.Equal(t, "/"+test.escapedPath, req.URL.EscapedPath())
+				return mockResponse(http.StatusOK, "content", nil)
+			})
+
+			downloaded, err := client.Get(t.Context(), test.pathname, nil)
+			require.NoError(t, err)
+			require.Equal(t, "https://storeid.public.blob.vercel-storage.com/"+test.escapedPath, downloaded.URL)
+			require.Equal(t, test.pathname, downloaded.Pathname)
+			transport.assertDone()
+		})
+	}
 }
 
 func TestDownloadSizeComesFromContentLength(t *testing.T) {

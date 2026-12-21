@@ -86,6 +86,10 @@ func (c *Client) Copy(ctx context.Context, fromURL string, pathname string, opti
 	if fromURL == "" {
 		return CopyResult{}, newValidationError("fromURL", "source URL is required")
 	}
+	err = rejectDotSegments("fromURL", fromURL)
+	if err != nil {
+		return CopyResult{}, err
+	}
 
 	query := url.Values{
 		"pathname": []string{pathname},

@@ -14,10 +14,12 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 const (
@@ -535,7 +537,7 @@ func readWriteTokenStore(token string) string {
 	return storeID
 }
 
-// validatePathname applies the limits enforced by the official SDK before a write
+// validatePathname applies the official SDK's limits before a write, and rejects pathnames that would address another blob or could never be downloaded
 func validatePathname(pathname string) error {
 	switch {
 	case pathname == "":
@@ -544,9 +546,77 @@ func validatePathname(pathname string) error {
 		return newValidationError("pathname", fmt.Sprintf("pathname is too long: maximum length is %d", maximumPathnameLength))
 	case strings.Contains(pathname, "//"):
 		return newValidationError("pathname", `pathname cannot contain "//": encode it if needed`)
+	case strings.ContainsFunc(pathname, unicode.IsControl):
+		return newValidationError("pathname", "pathname cannot contain control characters: a blob stored with one cannot be downloaded")
+	case pathnameHasDotSegment(pathname):
+		return newValidationError("pathname", `pathname cannot contain "." or ".." segments: they resolve to another blob`)
 	default:
 		return nil
 	}
+}
+
+// rejectDotSegments refuses a target with a dot segment, which the service resolves before acting, so that deleting dir/../a.txt would delete a.txt
+func rejectDotSegments(parameter string, urlOrPathname string) error {
+	dotted := pathnameHasDotSegment(urlOrPathname)
+	if isURL(urlOrPathname) {
+		dotted = rawURLHasDotSegment(urlOrPathname)
+	}
+	if dotted {
+		return newValidationError(parameter, `URL or pathname cannot contain "." or ".." segments: they resolve to another blob`)
+	}
+
+	return nil
+}
+
+// isURL reads the scheme as the URL standard does, ignoring its case and leading spaces, so that no URL is checked as a pathname
+func isURL(urlOrPathname string) bool {
+	trimmed := strings.TrimLeftFunc(urlOrPathname, isC0ControlOrSpace)
+	for _, scheme := range []string{"http://", "https://"} {
+		if len(trimmed) >= len(scheme) && strings.EqualFold(trimmed[:len(scheme)], scheme) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func pathnameHasDotSegment(pathname string) bool {
+	return slices.ContainsFunc(strings.Split(pathname, "/"), isDotSegment)
+}
+
+// rawURLHasDotSegment reads a URL's path as the URL standard does, before parsing could resolve its dot segments
+//
+// The standard trims outer spaces and controls, drops tabs and newlines, separates on "\" as on "/", and reads "%2e" as a dot
+func rawURLHasDotSegment(rawURL string) bool {
+	cleaned := strings.Map(func(character rune) rune {
+		if character == '\t' || character == '\n' || character == '\r' {
+			return -1
+		}
+
+		return character
+	}, strings.TrimFunc(rawURL, isC0ControlOrSpace))
+
+	// Only a "/" or "\" after the authority starts a path
+	_, afterScheme, _ := strings.Cut(cleaned, "://")
+	pathStart := strings.IndexAny(afterScheme, `/\?#`)
+	if pathStart < 0 || afterScheme[pathStart] == '?' || afterScheme[pathStart] == '#' {
+		return false
+	}
+	path, _, _ := strings.Cut(afterScheme[pathStart:], "#")
+	path, _, _ = strings.Cut(path, "?")
+
+	segments := strings.FieldsFunc(path, func(character rune) bool { return character == '/' || character == '\\' })
+	return slices.ContainsFunc(segments, func(segment string) bool {
+		return isDotSegment(strings.ReplaceAll(strings.ToLower(segment), "%2e", "."))
+	})
+}
+
+func isDotSegment(segment string) bool {
+	return segment == "." || segment == ".."
+}
+
+func isC0ControlOrSpace(character rune) bool {
+	return character <= ' '
 }
 
 // validateAccess prevents requests from silently targeting a different class of store
