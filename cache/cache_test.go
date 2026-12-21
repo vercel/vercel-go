@@ -57,7 +57,8 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// setTestEnvironment configures New for testEndpoint with no runtime headers.
+// setTestEnvironment configures New for testEndpoint with no runtime headers,
+// and hides any Vercel OIDC token of the machine that runs the tests.
 func setTestEnvironment(t *testing.T) {
 	t.Helper()
 
@@ -65,6 +66,8 @@ func setTestEnvironment(t *testing.T) {
 	t.Setenv("RUNTIME_CACHE_HEADERS", "{}")
 	t.Setenv("RUNTIME_CACHE_TIMEOUT", "")
 	t.Setenv("RUNTIME_CACHE_DISABLE_BUILD_CACHE", "")
+	t.Setenv("VERCEL_OIDC_TOKEN", "")
+	t.Setenv("VERCEL_OIDC_TOKEN_FILE", "")
 }
 
 // newMockClient creates a client whose requests go to handlers, in order. A
