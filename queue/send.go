@@ -123,7 +123,7 @@ func (c *Client) send(ctx context.Context, topic string, body io.Reader, content
 	return result, nil
 }
 
-// SendBatch publishes 1-100 messages to a topic. A request-level error can occur
+// SendBatch publishes 1–100 messages to a topic. A request-level error can occur
 // after the service accepts messages. Set an idempotency key on each message
 // from the first attempt if the application needs to retry the batch.
 func (c *Client) SendBatch(ctx context.Context, topic string, messages []BatchMessage, options *SendBatchOptions) (SendBatchResult, error) {

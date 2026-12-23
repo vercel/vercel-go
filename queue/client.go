@@ -267,7 +267,7 @@ func (c *Client) request(ctx context.Context, input queueRequest) (*http.Respons
 			req.Header.Set("Vqs-Routing-Source", c.routingSource)
 		}
 	}
-	// #nosec G704 -- the endpoint is trusted client configuration or a validated region; redirects are disabled.
+	// #nosec G704 -- the endpoint is trusted client configuration or a validated Vercel region; redirects are disabled.
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("send queue request: %w", err)
