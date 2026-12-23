@@ -46,7 +46,7 @@ func TestConditionalReads(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := oracleTestClient(t, server.URL, nil)
+	client := cacheTestClient(t, server.URL, nil)
 	for _, want := range []string{`{"version":1}`, `{"version":1}`, `{"version":2}`, `{"version":2}`} {
 		result, err := client.Get(context.Background(), "x", nil)
 		if err != nil || string(result.Data) != want {
@@ -72,7 +72,7 @@ func TestCacheStaleStatus(t *testing.T) {
 				w.WriteHeader(status)
 			}))
 			defer server.Close()
-			client := oracleTestClient(t, server.URL, nil)
+			client := cacheTestClient(t, server.URL, nil)
 			for range 2 {
 				result, err := client.Get(context.Background(), "x", nil)
 				if err != nil || string(result.Data) != "null" {
@@ -105,7 +105,7 @@ func TestCacheMissAndAuthorizationInvalidate(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			client := oracleTestClient(t, server.URL, nil)
+			client := cacheTestClient(t, server.URL, nil)
 			{
 				_, err := client.Get(context.Background(), "x", nil)
 				if err != nil {
@@ -153,7 +153,7 @@ func TestHeadMissInvalidatesCachedGet(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := oracleTestClient(t, server.URL, nil)
+	client := cacheTestClient(t, server.URL, nil)
 	{
 		_, err := client.Get(context.Background(), "x", nil)
 		if err != nil {
@@ -196,7 +196,7 @@ func TestConcurrentColdGetDoesNotRepopulateAfterMiss(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := oracleTestClient(t, server.URL, nil)
+	client := cacheTestClient(t, server.URL, nil)
 	finished := make(chan error, 1)
 	go func() { _, err := client.Get(context.Background(), "x", nil); finished <- err }()
 	<-started
@@ -238,7 +238,7 @@ func TestColdMissInvalidatesConcurrentSuccess(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := oracleTestClient(t, server.URL, nil)
+	client := cacheTestClient(t, server.URL, nil)
 	finished := make(chan error, 1)
 	go func() { _, err := client.Get(context.Background(), "x", nil); finished <- err }()
 	<-started
@@ -287,7 +287,7 @@ func TestConcurrent304UsesCapturedResponse(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := oracleTestClient(t, server.URL, nil)
+	client := cacheTestClient(t, server.URL, nil)
 	{
 		_, err := client.Get(context.Background(), "x", nil)
 		if err != nil {
@@ -350,7 +350,7 @@ func TestUnrelatedMissDoesNotKeepOldCacheEntry(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client := oracleTestClient(t, server.URL, nil)
+	client := cacheTestClient(t, server.URL, nil)
 	{
 		_, err := client.Get(context.Background(), "a", nil)
 		if err != nil {
@@ -396,7 +396,7 @@ func TestCacheDisabledAndExpired(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}))
 			defer server.Close()
-			client := oracleTestClient(t, server.URL, &globalconfig.ClientOptions{StaleIfError: tc.window})
+			client := cacheTestClient(t, server.URL, &globalconfig.ClientOptions{StaleIfError: tc.window})
 			{
 				_, err := client.Get(context.Background(), "x", nil)
 				if err != nil {
@@ -434,7 +434,7 @@ func TestCacheCold304AndMalformedSuccess(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
-			client := oracleTestClient(t, server.URL, nil)
+			client := cacheTestClient(t, server.URL, nil)
 			for range 2 {
 				{
 					_, err := client.Get(context.Background(), "x", nil)
@@ -457,7 +457,7 @@ func TestConcurrentCachedResultsAreOwned(t *testing.T) {
 		_, _ = w.Write([]byte(`{"a":1}`))
 	}))
 	defer server.Close()
-	client := oracleTestClient(t, server.URL, nil)
+	client := cacheTestClient(t, server.URL, nil)
 	{
 		_, err := client.Get(context.Background(), "x", nil)
 		if err != nil {
@@ -575,7 +575,7 @@ func TestCacheIsolationAndUntagged(t *testing.T) {
 	}
 }
 
-func oracleTestClient(t *testing.T, serverURL string, options *globalconfig.ClientOptions) *globalconfig.Client {
+func cacheTestClient(t *testing.T, serverURL string, options *globalconfig.ClientOptions) *globalconfig.Client {
 	t.Helper()
 	var opts globalconfig.ClientOptions
 	if options != nil {
