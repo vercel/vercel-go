@@ -152,6 +152,26 @@ if deadline, ok := functions.Deadline(ctx); ok && time.Until(deadline) < time.Mi
 
 In local development, and anywhere else Vercel isn't keeping invocations active, `Handler` and `WaitUntil` still work: tasks run in goroutines and nothing waits for them. `Deadline` reports false there, even if a request carries Vercel's deadline header, so clients can't set it. Calling `WaitUntil` with a plain context, or after the invocation has ended, behaves the same way. A nil task does nothing.
 
+## Global Config read integration
+
+Code integrating a local Global Config snapshot can use `WithGlobalConfigRead`
+to attribute each served read. Wrap the server's outermost handler with
+`functions.Handler(mux)` and pass its request context; `WithHeaders` alone does
+not establish an invocation. This integration is not installed automatically by
+frameworks. When the platform metadata, a matching config version or the IPC
+connection is unavailable, the callback is not called and the caller can use
+its ordinary HTTP path.
+
+The callback is scoped to the read. Return a nonempty digest when the snapshot
+served it, including a missing item; otherwise return an empty digest to decline.
+A read that has been served must not be retried when reporting fails: the write
+may already have been dispatched. A successful socket write is not an ingestion
+acknowledgment. The callback must establish that the native deployment credential
+and owner authorize the config and must exclude flags-purpose snapshots. Handler
+captures metadata but does not authenticate headers; only trust these headers
+where Vercel controls ingress. This API does not itself load snapshots or change
+ordinary HTTP reads.
+
 ## Test your code
 
 `GetEnv` reads the process environment each time you call it, so `t.Setenv` works in tests. `t.Setenv` can't be used in parallel tests, though. For those, pass an `Env` to the code under test and build it from a map with `EnvFrom`:

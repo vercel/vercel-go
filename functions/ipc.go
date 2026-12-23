@@ -3,6 +3,7 @@ package functions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -119,13 +120,11 @@ func (c *ipcClient) sendEnd(invocationID string, requestID uint64) {
 	}
 
 	message, err := encodeEnd(invocationID, requestID)
-	if err == nil {
-		err = c.write(message)
+	if err != nil {
+		c.fail()
+		return
 	}
-	if err != nil && c.broken.CompareAndSwap(false, true) {
-		log.Printf("functions: end request %d of invocation %s, Vercel will stop this instance: %v", requestID, invocationID, err)
-		_ = c.conn.Close()
-	}
+	_ = c.write(message)
 }
 
 // write sends message with a single Write call, so concurrent messages never
@@ -134,14 +133,26 @@ func (c *ipcClient) write(message []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if c.broken.Load() {
+		return errors.New("IPC connection unavailable")
+	}
 	err := c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout))
 	if err != nil {
+		c.fail()
 		return fmt.Errorf("set write deadline: %w", err)
 	}
-	_, err = c.conn.Write(message)
-	if err != nil {
-		return fmt.Errorf("write message: %w", err)
+	n, err := c.conn.Write(message)
+	if err != nil || n != len(message) {
+		c.fail()
+		return errors.New("IPC write failed")
 	}
 
 	return nil
+}
+
+func (c *ipcClient) fail() {
+	if c.broken.CompareAndSwap(false, true) {
+		log.Print("functions: Vercel IPC write failed; reporting and request completion are disabled")
+		_ = c.conn.Close()
+	}
 }

@@ -74,7 +74,7 @@ func handlerWithIPC(next http.Handler, connect func() *ipcClient) http.Handler {
 		// The platform identifies requests with 32-bit ids.
 		id, err := strconv.ParseUint(requestID, 10, 32)
 		if ipc.usable() && invocationID != "" && err == nil {
-			scope := &requestScope{ipc: ipc, invocationID: invocationID, requestID: id, pending: 1}
+			scope := &requestScope{ipc: ipc, invocationID: invocationID, requestID: id, pending: 1, config: parseGlobalConfigMetadata(r.Header)}
 			ctx = context.WithValue(ctx, scopeKey{}, scope)
 			w.Header().Set(requestEndHeader, "1")
 			defer scope.release()
@@ -162,6 +162,7 @@ type requestScope struct {
 	ipc          *ipcClient
 	invocationID string
 	requestID    uint64
+	config       globalConfigMetadata
 
 	mu      sync.Mutex
 	pending int
