@@ -16,6 +16,7 @@ type Client struct{ state *clientState }
 
 type clientState struct {
 	base             string
+	nativeID         string
 	version          string
 	token            string
 	environment      string
@@ -24,6 +25,7 @@ type clientState struct {
 	development      bool
 	developmentState developmentState
 	cache            responseCache
+	managed          *managedState
 }
 
 // ClientOptions configures a client. Zero values select the defaults.
@@ -52,17 +54,28 @@ func (e *APIError) Error() string {
 }
 
 // NewFromEnv constructs a client from GLOBAL_CONFIG, or EDGE_CONFIG if absent.
+// In a Vercel-controlled runtime, native bindings can use managed snapshots when
+// the outer handler is wrapped with functions.Handler and receives trusted
+// platform owner and version metadata. Without that integration reads use HTTP.
+// Do not use this optimization where request metadata can be forged.
 func NewFromEnv(options *ClientOptions) (*Client, error) {
 	connection, ok := os.LookupEnv("GLOBAL_CONFIG")
 	if !ok {
 		connection = os.Getenv("EDGE_CONFIG")
 	}
-	return NewFromConnectionString(connection, options)
+	client, err := NewFromConnectionString(connection, options)
+	if err != nil {
+		return nil, err
+	}
+	if os.Getenv("VERCEL") == "1" && !client.state.development && validSnapshotID(client.state.nativeID) {
+		client.state.managed = newManagedState(client.state.nativeID, os.Getenv("VERCEL_TEAM_ID"), os.Getenv("VERCEL_SNAPSHOTS_DIR"))
+	}
+	return client, nil
 }
 
 // NewFromConnectionString constructs a client using a connection string.
 func NewFromConnectionString(connection string, options *ClientOptions) (*Client, error) {
-	base, version, token, err := parseConnection(connection)
+	base, version, token, nativeID, err := parseConnection(connection)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +107,7 @@ func NewFromConnectionString(connection string, options *ClientOptions) (*Client
 		disable = os.Getenv("EDGE_CONFIG_DISABLE_DEVELOPMENT_SWR")
 	}
 	return &Client{state: &clientState{
-		base: base, version: version, token: token, environment: environment,
+		base: base, nativeID: nativeID, version: version, token: token, environment: environment,
 		httpClient: hc, stale: stale,
 		development: os.Getenv("NODE_ENV") == "development" && !opts.DisableDevelopmentCache && disable != "1",
 	}}, nil
@@ -112,9 +125,9 @@ func validHeader(s string, empty bool) bool {
 	return true
 }
 
-func parseConnection(raw string) (base, version, token string, err error) {
-	invalid := func() (string, string, string, error) {
-		return "", "", "", &ValidationError{Field: "connection string"}
+func parseConnection(raw string) (base, version, token, nativeID string, err error) {
+	invalid := func() (string, string, string, string, error) {
+		return "", "", "", "", &ValidationError{Field: "connection string"}
 	}
 	if after, ok := strings.CutPrefix(raw, "edge-config:"); ok {
 		v, e := url.ParseQuery(after)
@@ -125,7 +138,7 @@ func parseConnection(raw string) (base, version, token string, err error) {
 		if strings.ContainsAny(id, "/?#\\") || id == "." || id == ".." {
 			return invalid()
 		}
-		return "https://edge-config.vercel.com/" + url.PathEscape(id), "1", v.Get("token"), nil
+		return "https://edge-config.vercel.com/" + url.PathEscape(id), "1", v.Get("token"), id, nil
 	}
 	u, e := url.Parse(raw)
 	if e != nil || u == nil || u.Opaque != "" || u.User != nil || u.Host == "" || u.Hostname() == "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
@@ -176,14 +189,14 @@ func parseConnection(raw string) (base, version, token string, err error) {
 		if !strings.HasPrefix(first, "ecfg") {
 			return invalid()
 		}
-		return "https://" + host + "/" + url.PathEscape(first), "1", token, nil
+		return "https://" + host + "/" + url.PathEscape(first), "1", token, first, nil
 	}
 	u.RawQuery = ""
 	u.ForceQuery = false
 	if u.Path == "" {
 		u.Path = "/"
 	}
-	return u.String(), version, token, nil
+	return u.String(), version, token, "", nil
 }
 
 // String avoids exposing connection details when formatting a client.

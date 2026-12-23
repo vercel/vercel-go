@@ -39,11 +39,8 @@ func (c *Client) GetAll(ctx context.Context, keys []string, options *ReadOptions
 			return GetAllResult{Items: map[string]json.RawMessage{}}, nil
 		}
 	}
-	snapshot, available, err := c.state.developmentSnapshot(ctx, options)
-	if err != nil {
-		return GetAllResult{}, err
-	}
-	if available {
+	var local GetAllResult
+	available, err := c.state.withSnapshot(ctx, options, "getAll", func(snapshot localSnapshot) error {
 		items := make(map[string]json.RawMessage)
 		if keys == nil {
 			for key, value := range snapshot.items {
@@ -56,7 +53,11 @@ func (c *Client) GetAll(ctx context.Context, keys []string, options *ReadOptions
 				}
 			}
 		}
-		return GetAllResult{Items: items}, nil
+		local = GetAllResult{Items: items}
+		return nil
+	})
+	if available || err != nil {
+		return local, err
 	}
 	response, err := c.state.fetch(ctx, http.MethodGet, "getAll", "/items", selected, options, false, validateItems)
 	if err != nil {
@@ -78,13 +79,13 @@ func (c *Client) Has(ctx context.Context, key string, options *ReadOptions) (Has
 	if strings.TrimSpace(key) == "" {
 		return HasResult{}, nil
 	}
-	snapshot, available, err := c.state.developmentSnapshot(ctx, options)
-	if err != nil {
-		return HasResult{}, err
-	}
-	if available {
-		_, exists := snapshot.items[key]
-		return HasResult{Exists: exists}, nil
+	var local HasResult
+	available, err := c.state.withSnapshot(ctx, options, "has", func(snapshot localSnapshot) error {
+		_, local.Exists = snapshot.items[key]
+		return nil
+	})
+	if available || err != nil {
+		return local, err
 	}
 	_, err = c.state.fetch(ctx, http.MethodHead, "has", itemPath(key), nil, options, true, nil)
 	if errors.Is(err, ErrNotFound) {
@@ -101,12 +102,13 @@ func (c *Client) Digest(ctx context.Context, options *ReadOptions) (DigestResult
 	if c == nil || c.state == nil {
 		return DigestResult{}, &ValidationError{Field: "client"}
 	}
-	snapshot, available, err := c.state.developmentSnapshot(ctx, options)
-	if err != nil {
-		return DigestResult{}, err
-	}
-	if available {
-		return DigestResult{Digest: snapshot.digest}, nil
+	var local DigestResult
+	available, err := c.state.withSnapshot(ctx, options, "digest", func(snapshot localSnapshot) error {
+		local.Digest = snapshot.digest
+		return nil
+	})
+	if available || err != nil {
+		return local, err
 	}
 	response, err := c.state.fetch(ctx, http.MethodGet, "digest", "/digest", nil, options, false, validateDigest)
 	if err != nil {
@@ -128,16 +130,17 @@ func (c *Client) Get(ctx context.Context, key string, options *ReadOptions) (Get
 	if strings.TrimSpace(key) == "" {
 		return GetResult{}, ErrNotFound
 	}
-	snapshot, available, err := c.state.developmentSnapshot(ctx, options)
-	if err != nil {
-		return GetResult{}, err
-	}
-	if available {
+	var local GetResult
+	available, err := c.state.withSnapshot(ctx, options, "get", func(snapshot localSnapshot) error {
 		value, ok := snapshot.items[key]
 		if !ok {
-			return GetResult{}, ErrNotFound
+			return ErrNotFound
 		}
-		return GetResult{Data: cloneValue(value)}, nil
+		local.Data = cloneValue(value)
+		return nil
+	})
+	if available || err != nil {
+		return local, err
 	}
 	response, err := c.state.fetch(ctx, http.MethodGet, "get", itemPath(key), nil, options, true, validateValue)
 	if err != nil {

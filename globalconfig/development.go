@@ -9,33 +9,34 @@ import (
 	"sync"
 )
 
-type developmentSnapshot struct {
-	items  map[string]json.RawMessage
-	digest string
+type localSnapshot struct {
+	items     map[string]json.RawMessage
+	digest    string
+	updatedAt int64
 }
 
 type developmentFlight struct {
 	done     chan struct{}
-	snapshot *developmentSnapshot
+	snapshot *localSnapshot
 	err      error
 }
 
 type developmentState struct {
 	mu       sync.Mutex
-	snapshot *developmentSnapshot
+	snapshot *localSnapshot
 	flight   *developmentFlight
 }
 
-func (s *clientState) developmentSnapshot(ctx context.Context, options *ReadOptions) (developmentSnapshot, bool, error) {
+func (s *clientState) developmentSnapshot(ctx context.Context, options *ReadOptions) (localSnapshot, bool, error) {
 	if ctx == nil {
-		return developmentSnapshot{}, false, &ValidationError{Field: "context"}
+		return localSnapshot{}, false, &ValidationError{Field: "context"}
 	}
 	if !s.development || options != nil && options.ConsistentRead {
-		return developmentSnapshot{}, false, nil
+		return localSnapshot{}, false, nil
 	}
 	err := ctx.Err()
 	if err != nil {
-		return developmentSnapshot{}, false, fmt.Errorf("globalconfig: development read: %w", err)
+		return localSnapshot{}, false, fmt.Errorf("globalconfig: development read: %w", err)
 	}
 	d := &s.developmentState
 	d.mu.Lock()
@@ -52,10 +53,10 @@ func (s *clientState) developmentSnapshot(ctx context.Context, options *ReadOpti
 	d.mu.Unlock()
 	select {
 	case <-ctx.Done():
-		return developmentSnapshot{}, false, fmt.Errorf("globalconfig: development read: %w", ctx.Err())
+		return localSnapshot{}, false, fmt.Errorf("globalconfig: development read: %w", ctx.Err())
 	case <-flight.done:
 		if flight.snapshot == nil {
-			return developmentSnapshot{}, false, flight.err
+			return localSnapshot{}, false, flight.err
 		}
 		return *flight.snapshot, true, flight.err
 	}
@@ -65,13 +66,13 @@ func (s *clientState) loadDevelopment(parent context.Context, flight *developmen
 	ctx, cancel := context.WithTimeout(parent, s.httpClient.Timeout)
 	defer cancel()
 	response, err := s.fetch(ctx, http.MethodGet, "getAll", "/items", nil, nil, false, validateItems)
-	var snapshot *developmentSnapshot
+	var snapshot *localSnapshot
 	if err == nil {
 		var items map[string]json.RawMessage
 		if json.Unmarshal(response.body, &items) != nil || items == nil {
 			err = errInvalidJSON
 		} else {
-			snapshot = &developmentSnapshot{items: items, digest: response.digest}
+			snapshot = &localSnapshot{items: items, digest: response.digest}
 		}
 	} else {
 		var apiErr *APIError
