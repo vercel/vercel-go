@@ -9,6 +9,7 @@ This repository contains a Go SDK for interacting with Vercel services. Currentl
 - [`github.com/vercel/vercel-go/cache`](/cache/README.md) reads and writes JSON values in Vercel Runtime Cache
 - [`github.com/vercel/vercel-go/functions`](/functions/README.md) reads deployment metadata and request headers, and keeps invocations active for background work
 - [`github.com/vercel/vercel-go/oidc`](/oidc/README.md) returns the Vercel OIDC token of the running workload
+- [`github.com/vercel/vercel-go/queue`](/queue/README.md) publishes and consumes messages with Vercel Queues
 - [`github.com/vercel/vercel-go/schedules`](/schedules/README.md) reads the details of a Vercel Schedules run inside a schedule command
 
 ## Develop
@@ -21,9 +22,10 @@ direnv allow
 
 The shell provides Go, `gofmt`, and `gopls`. `devenv.lock` pins the shell inputs.
 
-Run the package tests:
+Each package is a separate Go module. To run the race-enabled tests for one package, enter its directory first:
 
 ```sh
+cd queue
 go test -race ./...
 ```
 
