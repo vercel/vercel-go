@@ -27,7 +27,9 @@ if err != nil {
 
 For the automatic client, an inbound Vercel callback's `X-Vercel-Oidc-Token` applies to outbound calls made with the handler's context. Otherwise the client reads the file named by `VERCEL_OIDC_TOKEN_FILE` for each request, or uses `VERCEL_OIDC_TOKEN` if no file is configured. During local `vercel dev`, the client uses the broker configured by `VERCEL_QUEUE_BASE_URL` and `VERCEL_QUEUE_TOKEN` when there is no deployed environment. Use `NewFromRequest` to bind a trusted Vercel request's token to a separate client (or use normal credential discovery if the header is absent), or `NewFromToken` to bind an explicit token.
 
-The default region comes from `VERCEL_REGION`, with `iad1` as the fallback. By default the client uses `VERCEL_DEPLOYMENT_ID` when available and follows the active deployment. Set `RoutingPin` to target a specific deployment, or `DeploymentUnpinned` to omit the deployment ID.
+The default region comes from `VERCEL_REGION`, with `iad1` as the fallback. By default, the client uses `VERCEL_DEPLOYMENT_ID` when available and leaves routing headers unset. Queues uses deployment-pinned routing for both push and pull delivery. Set `ClientOptions.DeploymentID` to target a specific deployment, or `DeploymentUnpinned` to omit the deployment ID.
+
+Set `ClientOptions.Routing` to `RoutingPin` to explicitly request pinned routing. `RoutingFollow` opts in to following the active deployment. It requires a deployment ID and a project with Track queues enabled, and supports pull delivery only.
 
 ## Run a push subscriber
 

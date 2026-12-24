@@ -29,19 +29,26 @@ func TestReceiveByIDRoutingFallback(t *testing.T) {
 		{name: "fallback message is locked", first: RoutingFollow, second: RoutingPin, status: 404, fallbackStatus: 409, wantErr: ErrMessageLocked},
 		{name: "preserve original 404", first: RoutingFollow, second: RoutingPin, status: 404, fallbackStatus: 503, wantErr: ErrMessageNotFound},
 		{name: "fallback authoritative after routing rejection", first: RoutingPin, second: RoutingFollow, status: 403, code: "routing_disabled", fallbackStatus: 503, wantErr: ErrServiceUnavailable},
-		{name: "no routing", status: 404, wantErr: ErrMessageNotFound},
+		{name: "default routing with deployment ID", status: 404, wantErr: ErrMessageNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				want(t, r.URL.Path, "/api/v3/topic/orders/consumer/billing/id/msg")
 				if calls.Add(1) == 1 {
-					want(t, r.Header.Get("Vqs-Routing"), string(tc.first))
+					if tc.first == RoutingDefault {
+						want(t, r.Header.Get("Vqs-Deployment-Id"), "dpl_001")
+						wantNoRouting(t, r.Header)
+					} else {
+						want(t, r.Header.Get("Vqs-Routing"), string(tc.first))
+						want(t, r.Header.Get("Vqs-Routing-Source"), "explicit")
+					}
 					w.Header().Set("Vqs-Error-Code", tc.code)
 					w.WriteHeader(tc.status)
 					return
 				}
 				want(t, r.Header.Get("Vqs-Routing"), string(tc.second))
+				want(t, r.Header.Get("Vqs-Routing-Source"), "explicit")
 				if tc.fallbackStatus != 0 {
 					w.WriteHeader(tc.fallbackStatus)
 					return
@@ -52,7 +59,7 @@ func TestReceiveByIDRoutingFallback(t *testing.T) {
 			opts := &ClientOptions{BaseURL: broker.URL, Routing: tc.first}
 			if tc.unpinned {
 				opts.DeploymentMode = DeploymentUnpinned
-			} else if tc.first != RoutingDefault {
+			} else {
 				opts.DeploymentID = "dpl_001"
 			}
 			c, err := NewFromToken("fixture", opts)
@@ -221,7 +228,7 @@ func TestLocalBrokerSelectionAndRequestCredentialFallback(t *testing.T) {
 	must(t, err)
 	r = <-requests
 	want(t, r.Header.Get("Authorization"), "Bearer oidc-fixture")
-	want(t, r.Header.Get("Vqs-Routing"), "follow")
+	wantNoRouting(t, r.Header)
 	want(t, r.Header.Get("Vqs-Deployment-Id"), "dpl_001")
 }
 

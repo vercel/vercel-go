@@ -86,6 +86,8 @@ func TestCallbackFetch(t *testing.T) {
 				switch r.Method {
 				case http.MethodPost:
 					fetched.Store(true)
+					want(t, r.Header.Get("Vqs-Deployment-Id"), "dpl_test")
+					wantNoRouting(t, r.Header)
 					want(t, r.URL.Path, "/api/v3/topic/orders-created/consumer/billing/id/msg-1")
 					want(t, r.Header.Get("Accept"), multipartMixed)
 					want(t, r.Header.Get("Vqs-Visibility-Timeout-Seconds"), "300")
@@ -99,7 +101,9 @@ func TestCallbackFetch(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			handler := tokenClient(t, server.URL).HTTPHandler(HandlerFunc(func(_ context.Context, m *Message) error {
+			c, err := NewFromToken("test-token", &ClientOptions{BaseURL: server.URL, DeploymentID: "dpl_test"})
+			must(t, err)
+			handler := c.HTTPHandler(HandlerFunc(func(_ context.Context, m *Message) error {
 				want(t, string(m.Body), `{"id":"msg-1"}`)
 				want(t, m.DeliveryCount, 2)
 				return nil

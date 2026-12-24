@@ -41,9 +41,10 @@ const (
 type Routing string
 
 const (
-	// RoutingDefault follows the active deployment when a deployment ID is set.
+	// RoutingDefault omits routing headers. Queues uses deployment-pinned routing.
 	RoutingDefault Routing = ""
-	// RoutingFollow follows the active deployment.
+	// RoutingFollow follows the active deployment for pull delivery. It requires
+	// a deployment ID and a project with Track queues enabled.
 	RoutingFollow Routing = "follow"
 	// RoutingPin targets the specified deployment.
 	RoutingPin Routing = "pin"
@@ -77,7 +78,6 @@ type Client struct {
 	token              string
 	deploymentID       string
 	routing            Routing
-	routingSource      string
 	explicitlyUnpinned bool
 	headers            http.Header
 	httpClient         *http.Client
@@ -149,10 +149,7 @@ func newClient(token string, options *ClientOptions) (*Client, error) {
 		}
 	}
 	c.explicitlyUnpinned = opts.DeploymentMode == DeploymentUnpinned
-	c.routing, c.routingSource = opts.Routing, "explicit"
-	if c.routing == RoutingDefault && c.deploymentID != "" {
-		c.routing, c.routingSource = RoutingFollow, "default"
-	}
+	c.routing = opts.Routing
 	if c.routing == RoutingFollow && c.deploymentID == "" {
 		return nil, invalid("ClientOptions.Routing", "follow requires a deployment ID")
 	}
@@ -303,7 +300,7 @@ func (c *Client) requestFrom(ctx context.Context, input queueRequest, base, toke
 		}
 		if routing != RoutingDefault {
 			req.Header.Set("Vqs-Routing", string(routing))
-			req.Header.Set("Vqs-Routing-Source", c.routingSource)
+			req.Header.Set("Vqs-Routing-Source", "explicit")
 		}
 	}
 	// #nosec G704 -- the endpoint is trusted client configuration or a validated Vercel region; redirects are disabled.

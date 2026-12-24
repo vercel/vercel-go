@@ -57,12 +57,11 @@ func TestReceiveAndSettle(t *testing.T) {
 	var receives atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		want(t, r.Header.Get("Vqs-Deployment-Id"), "dpl_001")
+		wantNoRouting(t, r.Header)
 		switch r.URL.EscapedPath() {
 		case route:
 			want(t, r.Method, http.MethodPost)
 			want(t, r.Header.Get("Accept"), multipartMixed)
-			want(t, r.Header.Get("Vqs-Routing"), "pin")
-			want(t, r.Header.Get("Vqs-Routing-Source"), "explicit")
 			if receives.Add(1) == 1 {
 				want(t, r.Header.Get("Vqs-Max-Messages"), "3")
 				want(t, r.Header.Get("Vqs-Cursor-Fallback"), "latest")
@@ -76,7 +75,6 @@ func TestReceiveAndSettle(t *testing.T) {
 			want(t, r.Header.Get("Vqs-Max-Messages"), "")
 			writeDelivery(t, w, "msg", "lease/handle")
 		case route + "/lease/lease%2Fhandle":
-			want(t, r.Header.Get("Vqs-Routing"), "")
 			switch r.Method {
 			case http.MethodDelete:
 				want(t, requestBody(t, r), "")
@@ -93,7 +91,7 @@ func TestReceiveAndSettle(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	c, err := NewFromToken("token", &ClientOptions{BaseURL: server.URL, Region: "iad1", DeploymentID: "dpl_001", Routing: RoutingPin})
+	c, err := NewFromToken("token", &ClientOptions{BaseURL: server.URL, Region: "iad1", DeploymentID: "dpl_001"})
 	must(t, err)
 	deliveries, err := c.Receive(t.Context(), "orders-created", "billing", &ReceiveOptions{BatchSize: 3, CursorFallback: CursorLatest, VisibilityTimeout: 30500 * time.Millisecond})
 	must(t, err)

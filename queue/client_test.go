@@ -44,6 +44,12 @@ func want(t *testing.T, got, expected any) {
 	}
 }
 
+func wantNoRouting(t *testing.T, headers http.Header) {
+	t.Helper()
+	want(t, len(headers.Values("Vqs-Routing")), 0)
+	want(t, len(headers.Values("Vqs-Routing-Source")), 0)
+}
+
 func writeTestBody(t *testing.T, w http.ResponseWriter, body string) {
 	t.Helper()
 	_, err := io.WriteString(w, body)
@@ -78,8 +84,7 @@ func TestSend(t *testing.T) {
 				want(t, r.Header.Get("Content-Type"), test.contentType)
 				want(t, r.Header.Get("Authorization"), "Bearer test-token")
 				want(t, r.Header.Get("Vqs-Deployment-Id"), "dpl_test")
-				want(t, r.Header.Get("Vqs-Routing"), "follow")
-				want(t, r.Header.Get("Vqs-Routing-Source"), "default")
+				wantNoRouting(t, r.Header)
 				want(t, r.Header.Get("Vqs-Idempotency-Key"), "order-123")
 				want(t, r.Header.Get("Vqs-Retention-Seconds"), "3600")
 				want(t, r.Header.Get("Vqs-Delay-Seconds"), "2")
@@ -127,6 +132,8 @@ func TestSendBatch(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		want(t, r.Method, http.MethodPost)
 		want(t, r.URL.Path, "/api/v3/topic/orders/batch")
+		want(t, r.Header.Get("Vqs-Deployment-Id"), "dpl_test")
+		wantNoRouting(t, r.Header)
 		want(t, r.Header.Get("X-Batch"), "one")
 		media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil {
@@ -160,7 +167,8 @@ func TestSendBatch(t *testing.T) {
 		writeTestBody(t, w, `{"results":[{"status":"sent","messageId":"msg-1"},{"status":"failed","statusCode":503,"error":"outage","retryable":true}]}`)
 	}))
 	defer server.Close()
-	c := tokenClient(t, server.URL)
+	c, err := NewFromToken("test-token", &ClientOptions{BaseURL: server.URL, DeploymentID: "dpl_test"})
+	must(t, err)
 	result, err := c.SendBatch(t.Context(), "orders", []BatchMessage{
 		{Payload: map[string]string{"name": "one"}, Options: &SendOptions{IdempotencyKey: "one", Delay: 3 * time.Second}},
 		{Body: []byte{0, 1}, Options: &SendOptions{IdempotencyKey: "two"}},
@@ -232,6 +240,14 @@ func TestCredentials(t *testing.T) {
 		t.Fatalf("want token file error for override; got %v", err)
 	}
 	t.Setenv(deploymentEnv, "dpl_live")
+	auto, err := New(nil)
+	must(t, err)
+	want(t, auto.deploymentID, "dpl_live")
+	want(t, auto.routing, RoutingDefault)
+	fromRequest, err := NewFromRequest(request, nil)
+	must(t, err)
+	want(t, fromRequest.deploymentID, "dpl_live")
+	want(t, fromRequest.routing, RoutingDefault)
 	deployed, err := New(opts)
 	must(t, err)
 	_, err = deployed.SendBytes(t.Context(), "orders", nil, nil)
