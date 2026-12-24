@@ -55,14 +55,7 @@ While a handler runs, the SDK renews the message lease. Return `nil` to acknowle
 
 ## Run a pull worker
 
-Provide an explicit `ClientO Wlog.ut`.
-
-## Run a pull eptedCEL_QUEUE_B/vermu)
-}
-mux 
-##epting n.
-
-e.NewOptions.Region` and a `PollOptions.ConsumerGroup`. Use the same region as the producer. A `ServeMux` supplies the topics if it registers only concrete names. If any pattern has a wildcard, or you aren't using a `ServeMux`, set `PollOptions.Topics` explicitly.
+Provide an explicit `ClientOptions.Region` and a `PollOptions.ConsumerGroup`. Use the same region as the producer. A `ServeMux` supplies the topics if it registers only concrete names. If any pattern has a wildcard, or you aren't using a `ServeMux`, set `PollOptions.Topics` explicitly. When using a `ServeMux`, each explicit topic must match a registered route.
 
 ```go
 client, err := queue.New(&queue.ClientOptions{Region: "iad1"})
@@ -70,11 +63,7 @@ if err != nil {
     return err
 }
 return client.Poll(ctx, mux, &queue.PollOptions{
-    ConsumerGroupivery is aits: make handlerspo a wi`Delivvery a handler runs, : make hetsUnmarFatal(err)
-}ies t``
-eturn cgdlesaits:x, &qut reger.
-
-`30:x,for  ordee SDK up: "billing-workers",
+    ConsumerGroup: "billing-workers",
     Topics:        []string{"orders-created", "orders-updated"},
     Concurrency:   4,
     BatchSize:     4,
@@ -82,4 +71,6 @@ eturn cgdlesaits:x, &qut reger.
 })
 ```
 
-`Poll` renews leases and settles messages like `ListenAndServe`. Use `Receive` or `ReceiveByID` when you need direct control. Low-level deliveries buffer the body and do not renew automatically. Call `Delivery.Ack` to acknowledge the message or `Delivery.ChangeVisibility` 
+`Poll` renews leases and settles messages like `ListenAndServe`. Canceling its context stops polling and cancels active handler contexts. After a handler returns, `Poll` gives its settlement up to 30 seconds to finish. Use `Receive` or `ReceiveByID` when you need direct control. Low-level deliveries buffer the body and do not renew automatically. Call `Delivery.Ack` to acknowledge the message or `Delivery.ChangeVisibility` to update the remaining lease. `Delivery.Close` does not acknowledge it.
+
+Use `errors.Is` to check for conditions such as `queue.ErrRateLimited` or `queue.ErrMessageLocked`. Use `errors.As` to get a `*queue.APIError` or `*queue.ValidationError` for details.
