@@ -157,7 +157,7 @@ func (c *Client) callbackHandler(handler Handler, opts ListenOptions) http.Handl
 			}
 			return
 		}
-		err = processDelivery(ctx, delivery, handler, opts.VisibilityTimeout)
+		err = processDelivery(ctx, delivery, handler, opts.VisibilityTimeout, false)
 		var settlement *settlementError
 		if err != nil && (!errors.As(err, &settlement) || !alreadyHandled(settlement)) {
 			http.Error(w, "queue callback could not process the message", http.StatusInternalServerError)
@@ -169,7 +169,7 @@ func (c *Client) callbackHandler(handler Handler, opts ListenOptions) http.Handl
 
 func alreadyHandled(err error) bool {
 	var api *APIError
-	if !errors.As(err, &api) || strings.HasPrefix(api.Code, "routing_") {
+	if !errors.As(err, &api) || strings.HasPrefix(api.Code, "routing_") || api.Code == "concurrency_coalesced_pending" {
 		return false
 	}
 	return api.StatusCode == http.StatusConflict || api.StatusCode == http.StatusGone
@@ -190,7 +190,7 @@ func (c *Client) callbackDelivery(ctx context.Context, w http.ResponseWriter, r 
 	if m.Region == "" {
 		m.Region = c.region
 	}
-	if receipt == "" || m.Body == nil {
+	if receipt == "" {
 		return c.receiveByID(ctx, receiveTarget{region: m.Region, topic: m.Topic, group: m.ConsumerGroup, id: m.ID}, &ReceiveByIDOptions{VisibilityTimeout: visibility})
 	}
 	if !validReceipt(receipt) {
@@ -202,9 +202,9 @@ func (c *Client) callbackDelivery(ctx context.Context, w http.ResponseWriter, r 
 func parseCallback(w http.ResponseWriter, r *http.Request) (Message, string, error) {
 	h := r.Header
 	if h.Get("Ce-Type") == binaryEvent {
-		m := Message{ID: h.Get("Ce-Vqsmessageid"), Topic: h.Get("Ce-Vqsqueuename"), ConsumerGroup: h.Get("Ce-Vqsconsumergroup"), Region: h.Get("Ce-Vqsregion"), DeliveryCount: 1, ContentType: contentTypeOrDefault(h.Get("Content-Type"))}
+		m := Message{ID: h.Get("Ce-Vqsmessageid"), Topic: h.Get("Ce-Vqsqueuename"), ConsumerGroup: h.Get("Ce-Vqsconsumergroup"), Region: h.Get("Ce-Vqsregion"), ContentType: contentTypeOrDefault(h.Get("Content-Type"))}
 		receipt := h.Get("Ce-Vqsreceipthandle")
-		if receipt != "" && r.Body != nil && r.Body != http.NoBody {
+		if receipt != "" {
 			metadataErr := parseMetadata(&m, h.Get("Ce-Vqsdeliverycount"), h.Get("Ce-Vqscreatedat"), h.Get("Ce-Vqsexpiresat"), h.Get("Ce-Vqsvisibilitydeadline"))
 			if metadataErr != nil {
 				return Message{}, "", fmt.Errorf("%w: %w", ErrInvalidCallback, metadataErr)
@@ -212,11 +212,15 @@ func parseCallback(w http.ResponseWriter, r *http.Request) (Message, string, err
 			if m.CreatedAt.IsZero() {
 				m.CreatedAt = time.Now().UTC()
 			}
-			body, err := readCallbackBody(w, r.Body, maxInlineBody)
+			body := r.Body
+			if body == nil {
+				body = http.NoBody
+			}
+			payload, err := readCallbackBody(w, body, maxInlineBody)
 			if err != nil {
 				return Message{}, "", err
 			}
-			m.Body = body
+			m.Body = payload
 		}
 		return m, receipt, nil
 	}

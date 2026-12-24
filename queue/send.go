@@ -34,7 +34,8 @@ type SendResult struct {
 }
 
 // BatchMessage describes a single entry in SendBatch. Set Body for raw bytes;
-// if Body is nil, Payload is JSON-encoded.
+// otherwise set Payload to a value to JSON-encode. To send JSON null, use
+// json.RawMessage("null") or a typed nil pointer.
 type BatchMessage struct {
 	Payload any
 	Body    []byte
@@ -173,6 +174,9 @@ func writeBatchPart(writer *multipart.Writer, message BatchMessage) error {
 		return invalid("BatchMessage.Body", "cannot be combined with Payload")
 	}
 	if data == nil {
+		if message.Payload == nil {
+			return invalid("BatchMessage.Payload", "set Payload or Body")
+		}
 		encoded, err := json.Marshal(message.Payload)
 		if err != nil {
 			return fmt.Errorf("encode message as JSON: %w", err)
@@ -190,7 +194,7 @@ func writeBatchPart(writer *multipart.Writer, message BatchMessage) error {
 		}
 		for _, value := range values {
 			if !validHeaderValue(value) {
-				return invalid("SendOptions", "invalid header value")
+				return invalid("SendOptions.Headers", "invalid header value")
 			}
 		}
 	}

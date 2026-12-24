@@ -25,7 +25,10 @@ const (
 	CursorLatest CursorFallback = "latest"
 )
 
-const maxVisibility = time.Hour
+const (
+	maxVisibility   = time.Hour
+	maxDeliveryBody = 100 << 20
+)
 
 // ReceiveOptions configures a pull request.
 type ReceiveOptions struct {
@@ -199,7 +202,7 @@ func (c *Client) readDeliveries(resp *http.Response, target receiveTarget, count
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrMessageCorrupted, err)
 		}
-		m.Body, err = io.ReadAll(part)
+		m.Body, err = readDeliveryBody(part, maxDeliveryBody)
 		if err != nil {
 			return nil, fmt.Errorf("%w: read delivery body: %w", ErrMessageCorrupted, err)
 		}
@@ -211,15 +214,27 @@ func (c *Client) readDeliveries(resp *http.Response, target receiveTarget, count
 	return deliveries, nil
 }
 
+func readDeliveryBody(body io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read bounded payload: %w", err)
+	}
+	if int64(len(data)) > limit {
+		return nil, ErrPayloadTooLarge
+	}
+	return data, nil
+}
+
 func validReceipt(value string) bool { return value != "" && value != "." && value != ".." }
 
 func parseMetadata(m *Message, count, created, expires, deadline string) error {
+	m.DeliveryCount = 1
 	if count != "" {
 		value, err := strconv.Atoi(count)
-		if err != nil || value < 0 {
+		if err != nil {
 			return fmt.Errorf("invalid delivery count %q", count)
 		}
-		m.DeliveryCount = value
+		m.DeliveryCount = max(1, value)
 	}
 	for _, field := range []struct {
 		raw, name string

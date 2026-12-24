@@ -18,7 +18,7 @@ func binaryCallback(t *testing.T, body io.Reader) *http.Request {
 	t.Helper()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", body)
 	r.Header.Set("Ce-Type", binaryEvent)
-	r.Header.Set("Ce-Vqsqueuename", "orders.created")
+	r.Header.Set("Ce-Vqsqueuename", "orders-created")
 	r.Header.Set("Ce-Vqsconsumergroup", "billing")
 	r.Header.Set("Ce-Vqsmessageid", "msg-1")
 	r.Header.Set("Ce-Vqsregion", "lhr1")
@@ -41,11 +41,11 @@ func TestBinaryCallbackAndContextCredentials(t *testing.T) {
 		calls.Add(1)
 		switch r.Method {
 		case http.MethodPost:
-			want(t, r.URL.Path, "/iad1/api/v3/topic/orders.processed")
+			want(t, r.URL.Path, "/iad1/api/v3/topic/orders-processed")
 			want(t, requestBody(t, r), `{"id":"msg-1"}`)
 			writeTestBody(t, w, `{"messageId":"next"}`)
 		case http.MethodDelete:
-			want(t, r.URL.Path, "/lhr1/api/v3/topic/orders.created/consumer/billing/lease/lease-1")
+			want(t, r.URL.Path, "/lhr1/api/v3/topic/orders-created/consumer/billing/lease/lease-1")
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Error("unexpected request", r.Method)
@@ -58,7 +58,7 @@ func TestBinaryCallbackAndContextCredentials(t *testing.T) {
 	h := c.HTTPHandler(HandlerFunc(func(ctx context.Context, m *Message) error {
 		handled = true
 		want(t, m.ID, "msg-1")
-		want(t, m.Topic, "orders.created")
+		want(t, m.Topic, "orders-created")
 		want(t, m.ConsumerGroup, "billing")
 		want(t, m.Region, "lhr1")
 		want(t, m.DeliveryCount, 4)
@@ -66,7 +66,7 @@ func TestBinaryCallbackAndContextCredentials(t *testing.T) {
 		want(t, m.ExpiresAt.Format(time.RFC3339), fixtureExpires)
 		want(t, m.VisibilityDeadline.IsZero(), false)
 		want(t, string(m.Body), `{"orderId":"one"}`)
-		result, err := c.SendJSON(ctx, "orders.processed", map[string]string{"id": m.ID}, nil)
+		result, err := c.SendJSON(ctx, "orders-processed", map[string]string{"id": m.ID}, nil)
 		want(t, result.MessageID, "next")
 		return err
 	}), nil)
@@ -79,20 +79,20 @@ func TestBinaryCallbackAndContextCredentials(t *testing.T) {
 
 func TestCallbackFetch(t *testing.T) {
 	clearQueueEnv(t)
-	for _, mode := range []string{"v1-structured", "v2-no-receipt", "v2-no-body"} {
+	for _, mode := range []string{"v1-structured", "v2-no-receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			var fetched, acked atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method {
 				case http.MethodPost:
 					fetched.Store(true)
-					want(t, r.URL.Path, "/api/v3/topic/orders.created/consumer/billing/id/msg-1")
+					want(t, r.URL.Path, "/api/v3/topic/orders-created/consumer/billing/id/msg-1")
 					want(t, r.Header.Get("Accept"), multipartMixed)
 					want(t, r.Header.Get("Vqs-Visibility-Timeout-Seconds"), "300")
 					writeDelivery(t, w, "msg-1", "fetched-receipt")
 				case http.MethodDelete:
 					acked.Store(true)
-					want(t, r.URL.Path, "/api/v3/topic/orders.created/consumer/billing/lease/fetched-receipt")
+					want(t, r.URL.Path, "/api/v3/topic/orders-created/consumer/billing/lease/fetched-receipt")
 					w.WriteHeader(http.StatusNoContent)
 				default:
 					t.Error("unexpected request", r.Method)
@@ -107,13 +107,11 @@ func TestCallbackFetch(t *testing.T) {
 			var r *http.Request
 			switch mode {
 			case "v1-structured":
-				r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/trigger", strings.NewReader(`{"type":"com.vercel.queue.v1beta","source":"urn:vercel:queues","id":"event-1","specversion":"1.0","data":{"queueName":"orders.created","consumerGroup":"billing","messageId":"msg-1"}}`))
+				r = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/trigger", strings.NewReader(`{"type":"com.vercel.queue.v1beta","source":"urn:vercel:queues","id":"event-1","specversion":"1.0","data":{"queueName":"orders-created","consumerGroup":"billing","messageId":"msg-1"}}`))
 				r.Header.Set("Content-Type", structuredContent+"; charset=utf-8")
 			case "v2-no-receipt":
 				r = binaryCallback(t, strings.NewReader("ignored"))
 				r.Header.Del("Ce-Vqsreceipthandle")
-			case "v2-no-body":
-				r = binaryCallback(t, nil)
 			}
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, r)
@@ -133,7 +131,9 @@ func TestCallbackSkips(t *testing.T) {
 			return nil
 		}), nil)
 		recorder := httptest.NewRecorder()
-		h.ServeHTTP(recorder, binaryCallback(t, nil))
+		r := binaryCallback(t, nil)
+		r.Header.Del("Ce-Vqsreceipthandle")
+		h.ServeHTTP(recorder, r)
 		want(t, recorder.Code, http.StatusOK)
 		server.Close()
 	}
@@ -192,7 +192,6 @@ func TestLeaseSettlementOrdering(t *testing.T) {
 			started := make(chan struct{})
 			handlerReturned := make(chan struct{})
 			release := make(chan struct{})
-			canceled := make(chan struct{})
 			operations := make(chan string, 4)
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
@@ -202,16 +201,11 @@ func TestLeaseSettlementOrdering(t *testing.T) {
 					close(started)
 					select {
 					case <-r.Context().Done():
-						close(canceled)
+						t.Error("renewal was canceled rather than drained")
 					case <-release:
 					}
 					operations <- "renewal complete"
 				case r.Method == http.MethodDelete:
-					select {
-					case <-canceled:
-					case <-ctx.Done():
-						t.Error("renewal was not canceled before ACK")
-					}
 					operations <- "ack"
 				default:
 					operations <- "retry"
@@ -234,37 +228,27 @@ func TestLeaseSettlementOrdering(t *testing.T) {
 						return RetryAfter(time.Second, nil)
 					}
 					return nil
-				}), defaultVisibility)
+				}), defaultVisibility, false)
 			}()
 			select {
 			case <-handlerReturned:
 			case <-ctx.Done():
 				t.Fatal("handler did not return")
 			}
-			if mode == "retry" {
-				select {
-				case operation := <-operations:
-					t.Fatal("operation before renewal settled:", operation)
-				case <-time.After(20 * time.Millisecond):
-				}
-				close(release)
+			select {
+			case operation := <-operations:
+				t.Fatal("operation before renewal settled:", operation)
+			case <-time.After(20 * time.Millisecond):
 			}
+			close(release)
 			select {
 			case err := <-finished:
 				must(t, err)
 			case <-ctx.Done():
 				t.Fatal("settlement did not finish")
 			}
-			if mode == "retry" {
-				want(t, <-operations, "renewal complete")
-				want(t, <-operations, "retry")
-			} else {
-				select {
-				case <-canceled:
-				default:
-					t.Fatal("renewal was not canceled")
-				}
-			}
+			want(t, <-operations, "renewal complete")
+			want(t, <-operations, mode)
 		})
 	}
 }

@@ -28,12 +28,12 @@ func TestServeMux(t *testing.T) {
 		}
 	}
 	mux.Use(middleware("one"), middleware("two"))
-	for _, pattern := range []string{"*", "orders.*", "orders.europe.*", "orders.europe.created"} {
+	for _, pattern := range []string{"*", "orders-*", "orders-europe-*", "orders-europe-created"} {
 		mux.HandleFunc(pattern, func(context.Context, *Message) error { calls = append(calls, pattern); return nil })
 	}
 	for _, test := range []struct{ topic, pattern string }{
-		{"orders.europe.created", "orders.europe.created"}, {"orders.europe.updated", "orders.europe.*"},
-		{"orders.updated", "orders.*"}, {"shipping", "*"},
+		{"orders-europe-created", "orders-europe-created"}, {"orders-europe-updated", "orders-europe-*"},
+		{"orders-updated", "orders-*"}, {"shipping", "*"},
 	} {
 		calls = nil
 		must(t, mux.HandleMessage(t.Context(), &Message{Topic: test.topic}))
@@ -47,7 +47,7 @@ func TestServeMux(t *testing.T) {
 func TestPollValidation(t *testing.T) {
 	clearQueueEnv(t)
 	mux := NewServeMux()
-	mux.HandleFunc("orders.*", func(context.Context, *Message) error { return nil })
+	mux.HandleFunc("orders-*", func(context.Context, *Message) error { return nil })
 	client := tokenClient(t, "http://localhost")
 	cases := []struct {
 		options *PollOptions
@@ -55,7 +55,7 @@ func TestPollValidation(t *testing.T) {
 	}{
 		{nil, "PollOptions.ConsumerGroup"},
 		{&PollOptions{ConsumerGroup: "billing"}, "PollOptions.Topics"},
-		{&PollOptions{ConsumerGroup: "billing", Topics: []string{"orders.*"}}, "PollOptions.Topics"},
+		{&PollOptions{ConsumerGroup: "billing", Topics: []string{"orders-*"}}, "PollOptions.Topics"},
 	}
 	for _, test := range cases {
 		var validation *ValidationError
@@ -91,17 +91,17 @@ func TestPollConcreteTopics(t *testing.T) {
 		handler := func(context.Context, *Message) error { return errors.New("unexpected handler invocation") }
 		opts := &PollOptions{ConsumerGroup: "billing", Concurrency: 2, BatchSize: 10, CursorFallback: CursorEarliest, PollInterval: time.Millisecond}
 		if explicit {
-			mux.HandleFunc("orders.*", handler)
-			opts.Topics = []string{"orders.created", "orders.updated"}
+			mux.HandleFunc("orders-*", handler)
+			opts.Topics = []string{"orders-created", "orders-updated"}
 		} else {
-			mux.HandleFunc("orders.created", handler)
-			mux.HandleFunc("orders.updated", handler)
+			mux.HandleFunc("orders-created", handler)
+			mux.HandleFunc("orders-updated", handler)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		done := make(chan error, 1)
 		client := tokenClient(t, server.URL)
 		go func() { done <- client.Poll(ctx, mux, opts) }()
-		for _, topic := range []string{"orders.created", "orders.updated"} {
+		for _, topic := range []string{"orders-created", "orders-updated"} {
 			select {
 			case path := <-polled:
 				want(t, path, "/api/v3/topic/"+topic+"/consumer/billing")

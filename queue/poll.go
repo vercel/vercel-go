@@ -14,7 +14,8 @@ import (
 type PollOptions struct {
 	ConsumerGroup string
 	// Topics defaults to the concrete topics on a ServeMux. A mux with wildcard
-	// patterns or a different Handler requires explicit topics.
+	// patterns or a different Handler requires explicit topics. Every topic
+	// must match a registered route when the handler is a ServeMux.
 	Topics []string
 	// Concurrency limits the number of active message handlers (default 1).
 	Concurrency int
@@ -66,8 +67,12 @@ func pollOptions(handler Handler, options *PollOptions) (PollOptions, error) {
 	if !groupPattern.MatchString(opts.ConsumerGroup) {
 		return PollOptions{}, invalid("PollOptions.ConsumerGroup", "must contain only letters, digits, underscores, or hyphens")
 	}
+	mux, isMux := handler.(*ServeMux)
+	if isMux && mux == nil {
+		return PollOptions{}, invalid("handler", "must not be nil")
+	}
 	if len(opts.Topics) == 0 {
-		if mux, ok := handler.(*ServeMux); ok && mux != nil {
+		if mux != nil {
 			opts.Topics = mux.Topics()
 		}
 		if slices.ContainsFunc(opts.Topics, func(topic string) bool { return strings.Contains(topic, "*") }) {
@@ -83,6 +88,11 @@ func pollOptions(handler Handler, options *PollOptions) (PollOptions, error) {
 		err := validateTopic("PollOptions.Topics", topic)
 		if err != nil {
 			return PollOptions{}, err
+		}
+		if mux != nil {
+			if matched, _ := mux.match(topic); matched == nil {
+				return PollOptions{}, invalid("PollOptions.Topics", fmt.Sprintf("no handler registered for topic %q", topic))
+			}
 		}
 		if !seen[topic] {
 			topics = append(topics, topic)
@@ -160,7 +170,7 @@ func (p *pollState) report(ctx context.Context, err error) {
 func (p *pollState) handle(ctx context.Context, handler Handler, d *Delivery) {
 	p.jobs.Go(func() {
 		defer func() { <-p.slots }()
-		err := processDelivery(ctx, d, handler, p.opts.VisibilityTimeout)
+		err := processDelivery(ctx, d, handler, p.opts.VisibilityTimeout, true)
 		if err != nil {
 			var settlement *settlementError
 			if !errors.As(err, &settlement) || !alreadyHandled(settlement) {
@@ -188,7 +198,7 @@ func (c *Client) pollLoop(ctx context.Context, handler Handler, p *pollState) er
 					return nil //nolint:nilerr // cancellation is a normal shutdown
 				}
 				err = fmt.Errorf("poll topic %q: %w", topic, err)
-				if !transient(err) && !errors.Is(err, ErrRateLimited) {
+				if !transient(err) {
 					return err
 				}
 				p.report(ctx, err)

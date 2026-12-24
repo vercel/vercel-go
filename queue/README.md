@@ -8,7 +8,7 @@ go get github.com/vercel/vercel-go/queue
 
 ## Publish messages
 
-`queue.New(nil)` picks up Vercel credentials without requiring a token at startup. Use `SendJSON` for JSON, `SendBytes` or `SendStream` for an encoded payload, and `SendBatch` for up to 100 messages on one topic. Batch results are in request order; check each result for failures even when the request succeeds.
+`queue.New(nil)` picks up Vercel credentials without requiring a token at startup. Use `SendJSON` for JSON, `SendBytes` or `SendStream` for an encoded payload, and `SendBatch` for up to 100 messages on one topic. Topic names contain only ASCII letters, digits, underscores, and hyphens. Batch results are in request order; check each result for failures even when the request succeeds.
 
 ```go
 client, err := queue.New(nil)
@@ -25,7 +25,7 @@ if err != nil {
 // result.MessageID is empty if Queues accepted the message for deferred processing.
 ```
 
-For the automatic client, an inbound Vercel callback's `X-Vercel-Oidc-Token` applies to outbound calls made with the handler's context. Otherwise the client reads the file named by `VERCEL_OIDC_TOKEN_FILE` for each request, or uses `VERCEL_OIDC_TOKEN` if no file is configured. During local `vercel dev`, the client uses the broker configured by `VERCEL_QUEUE_BASE_URL` and `VERCEL_QUEUE_TOKEN` when there is no deployed environment. Use `NewFromRequest` to bind a trusted Vercel request's token to a separate client, or `NewFromToken` to bind an explicit token.
+For the automatic client, an inbound Vercel callback's `X-Vercel-Oidc-Token` applies to outbound calls made with the handler's context. Otherwise the client reads the file named by `VERCEL_OIDC_TOKEN_FILE` for each request, or uses `VERCEL_OIDC_TOKEN` if no file is configured. During local `vercel dev`, the client uses the broker configured by `VERCEL_QUEUE_BASE_URL` and `VERCEL_QUEUE_TOKEN` when there is no deployed environment. Use `NewFromRequest` to bind a trusted Vercel request's token to a separate client (or use normal credential discovery if the header is absent), or `NewFromToken` to bind an explicit token.
 
 The default region comes from `VERCEL_REGION`, with `iad1` as the fallback. By default the client uses `VERCEL_DEPLOYMENT_ID` when available and follows the active deployment. Set `RoutingPin` to target a specific deployment, or `DeploymentUnpinned` to omit the deployment ID.
 
@@ -55,7 +55,14 @@ While a handler runs, the SDK renews the message lease. Return `nil` to acknowle
 
 ## Run a pull worker
 
-Provide an explicit `ClientOptions.Region` and a `PollOptions.ConsumerGroup`. Use the same region as the producer. A `ServeMux` supplies the topics if it registers only concrete names. If any pattern has a wildcard, or you aren't using a `ServeMux`, set `PollOptions.Topics` explicitly.
+Provide an explicit `ClientO Wlog.ut`.
+
+## Run a pull eptedCEL_QUEUE_B/vermu)
+}
+mux 
+##epting n.
+
+e.NewOptions.Region` and a `PollOptions.ConsumerGroup`. Use the same region as the producer. A `ServeMux` supplies the topics if it registers only concrete names. If any pattern has a wildcard, or you aren't using a `ServeMux`, set `PollOptions.Topics` explicitly.
 
 ```go
 client, err := queue.New(&queue.ClientOptions{Region: "iad1"})
@@ -63,7 +70,11 @@ if err != nil {
     return err
 }
 return client.Poll(ctx, mux, &queue.PollOptions{
-    ConsumerGroup: "billing-workers",
+    ConsumerGroupivery is aits: make handlerspo a wi`Delivvery a handler runs, : make hetsUnmarFatal(err)
+}ies t``
+eturn cgdlesaits:x, &qut reger.
+
+`30:x,for  ordee SDK up: "billing-workers",
     Topics:        []string{"orders-created", "orders-updated"},
     Concurrency:   4,
     BatchSize:     4,
@@ -71,6 +82,4 @@ return client.Poll(ctx, mux, &queue.PollOptions{
 })
 ```
 
-`Poll` renews leases and settles messages like `ListenAndServe`. Use `Receive` or `ReceiveByID` when you need direct control. Low-level deliveries buffer the body and do not renew automatically. Call `Delivery.Ack` to acknowledge the message or `Delivery.ChangeVisibility` to update the remaining lease. `Delivery.Close` does not acknowledge it.
-
-Use `errors.Is` to check for conditions such as `queue.ErrRateLimited` or `queue.ErrMessageLocked`. Use `errors.As` to get a `*queue.APIError` or `*queue.ValidationError` for details.
+`Poll` renews leases and settles messages like `ListenAndServe`. Use `Receive` or `ReceiveByID` when you need direct control. Low-level deliveries buffer the body and do not renew automatically. Call `Delivery.Ack` to acknowledge the message or `Delivery.ChangeVisibility` 

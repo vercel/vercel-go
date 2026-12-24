@@ -72,11 +72,11 @@ func (m *ServeMux) Use(mw ...Middleware) {
 	m.middleware = append(m.middleware, mw...)
 }
 
-// Handle registers a handler for a topic or a trailing wildcard such as orders.*.
+// Handle registers a handler for a topic or a trailing wildcard such as orders-*.
 // It panics on an invalid or duplicate pattern or a nil handler.
 func (m *ServeMux) Handle(pattern string, h Handler) {
-	prefix, wild := strings.CutSuffix(pattern, "*")
-	if h == nil || (pattern != "*" && (!topicPattern.MatchString(prefix) || (!wild && strings.HasSuffix(pattern, ".")))) {
+	prefix, _ := strings.CutSuffix(pattern, "*")
+	if h == nil || (pattern != "*" && !topicPattern.MatchString(prefix)) {
 		panic("queue: invalid topic pattern or nil handler")
 	}
 	m.mu.Lock()
@@ -142,13 +142,12 @@ func (m *ServeMux) match(topic string) (Handler, []Middleware) {
 	return handler, slices.Clone(m.middleware)
 }
 
-// Topics in the Go subscriber spec can contain dots, like orders.created.
-var topicPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]*$`)
-var groupPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var topicPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var groupPattern = topicPattern
 
 func validateTopic(field, topic string) error {
-	if !topicPattern.MatchString(topic) || strings.HasSuffix(topic, ".") {
-		return invalid(field, "must be a concrete topic name containing letters, digits, dots, underscores, or hyphens")
+	if !topicPattern.MatchString(topic) {
+		return invalid(field, "must be a concrete topic name containing letters, digits, underscores, or hyphens")
 	}
 	return nil
 }

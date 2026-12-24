@@ -105,18 +105,40 @@ func (e *APIError) Unwrap() error {
 func apiError(resp *http.Response, receiveByID bool) error {
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	var body struct {
-		Message           string `json:"message"`
-		Error             string `json:"error"`
-		OriginalMessageID string `json:"originalMessageId"`
+		Message           string          `json:"message"`
+		Code              string          `json:"code"`
+		Error             json.RawMessage `json:"error"`
+		OriginalMessageID string          `json:"originalMessageId"`
 	}
 	message := strings.TrimSpace(string(data))
 	if json.Unmarshal(data, &body) == nil {
-		message = body.Message
-		if message == "" {
-			message = body.Error
+		var nested struct {
+			Code              string `json:"code"`
+			Message           string `json:"message"`
+			OriginalMessageID string `json:"originalMessageId"`
+		}
+		var legacy string
+		if json.Unmarshal(body.Error, &legacy) != nil {
+			_ = json.Unmarshal(body.Error, &nested)
+		}
+		for _, candidate := range []string{body.Message, nested.Message, legacy} {
+			if candidate != "" {
+				message = candidate
+				break
+			}
+		}
+		if body.Code == "" {
+			body.Code = nested.Code
+		}
+		if body.OriginalMessageID == "" {
+			body.OriginalMessageID = nested.OriginalMessageID
 		}
 	}
-	err := &APIError{Code: resp.Header.Get("Vqs-Error-Code"), StatusCode: resp.StatusCode, Message: message,
+	code := resp.Header.Get("Vqs-Error-Code")
+	if code == "" {
+		code = body.Code
+	}
+	err := &APIError{Code: code, StatusCode: resp.StatusCode, Message: message,
 		RetryAfter: retryDelay(resp.Header.Get("Retry-After")), OriginalMessageID: body.OriginalMessageID}
 	if receiveByID && resp.StatusCode == http.StatusConflict && body.OriginalMessageID == "" && !strings.HasPrefix(err.Code, "routing_") {
 		err.cause = ErrMessageLocked

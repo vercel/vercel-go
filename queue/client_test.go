@@ -74,7 +74,7 @@ func TestSend(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				want(t, r.Method, http.MethodPost)
-				want(t, r.URL.Path, "/prefix/api/v3/topic/orders.created")
+				want(t, r.URL.Path, "/prefix/api/v3/topic/orders-created")
 				want(t, r.Header.Get("Content-Type"), test.contentType)
 				want(t, r.Header.Get("Authorization"), "Bearer test-token")
 				want(t, r.Header.Get("Vqs-Deployment-Id"), "dpl_test")
@@ -105,12 +105,12 @@ func TestSend(t *testing.T) {
 			var result SendResult
 			switch test.name {
 			case "json":
-				result, err = c.SendJSON(t.Context(), "orders.created", map[string]int{"amount": 3}, opts)
+				result, err = c.SendJSON(t.Context(), "orders-created", map[string]int{"amount": 3}, opts)
 			case "bytes":
-				result, err = c.SendBytes(t.Context(), "orders.created", []byte(test.body), opts)
+				result, err = c.SendBytes(t.Context(), "orders-created", []byte(test.body), opts)
 			case "stream":
 				opts.ContentType = test.contentType
-				result, err = c.SendStream(t.Context(), "orders.created", strings.NewReader(test.body), opts)
+				result, err = c.SendStream(t.Context(), "orders-created", strings.NewReader(test.body), opts)
 			}
 			must(t, err)
 			if test.status == http.StatusCreated {
@@ -169,7 +169,7 @@ func TestSendBatch(t *testing.T) {
 	want(t, len(result.Results), 2)
 	want(t, result.Results[0], BatchMessageResult{Status: BatchSent, MessageID: "msg-1"})
 	want(t, result.Results[1], BatchMessageResult{Status: BatchFailed, StatusCode: 503, Error: "outage", Retryable: true})
-	_, err = c.SendBatch(t.Context(), "orders", []BatchMessage{{Options: &SendOptions{Headers: http.Header{"X-Test": {"x\r\nVqs-Routing: pin"}}}}}, nil)
+	_, err = c.SendBatch(t.Context(), "orders", []BatchMessage{{Payload: "payload", Options: &SendOptions{Headers: http.Header{"X-Test": {"x\r\nVqs-Routing: pin"}}}}}, nil)
 	var validation *ValidationError
 	if !errors.As(err, &validation) {
 		t.Fatalf("want ValidationError, got %v", err)

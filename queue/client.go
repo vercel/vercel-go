@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -19,6 +20,7 @@ const (
 	oidcFileEnv    = "VERCEL_OIDC_TOKEN_FILE" // #nosec G101 -- environment variable name
 	oidcHeader     = "X-Vercel-Oidc-Token"    // #nosec G101 -- header name
 	queueURLEnv    = "VERCEL_QUEUE_BASE_URL"
+	userAgent      = "vercel-go/queue"
 	deploymentEnv  = "VERCEL_DEPLOYMENT_ID"
 	octetStream    = "application/octet-stream"
 	jsonContent    = "application/json"
@@ -66,18 +68,19 @@ type ClientOptions struct {
 
 // Client publishes and consumes messages. It is safe for concurrent use.
 type Client struct {
-	region         string
-	explicitRegion bool
-	baseURL        string
-	resolveBaseURL func(string) string
-	localURL       string
-	localToken     string
-	token          string
-	deploymentID   string
-	routing        Routing
-	routingSource  string
-	headers        http.Header
-	httpClient     *http.Client
+	region             string
+	explicitRegion     bool
+	baseURL            string
+	resolveBaseURL     func(string) string
+	localURL           string
+	localToken         string
+	token              string
+	deploymentID       string
+	routing            Routing
+	routingSource      string
+	explicitlyUnpinned bool
+	headers            http.Header
+	httpClient         *http.Client
 }
 
 type requestTokenKey struct{}
@@ -88,16 +91,13 @@ var regionPattern = regexp.MustCompile(`^[a-z]{2,5}[0-9]{1,2}$`)
 // credentials on each request, so it can be called before credentials are available.
 func New(options *ClientOptions) (*Client, error) { return newClient("", options) }
 
-// NewFromRequest uses the X-Vercel-Oidc-Token header on a trusted Vercel request.
+// NewFromRequest uses the X-Vercel-Oidc-Token header on a trusted Vercel request,
+// falling back to normal credential discovery when the header is absent.
 func NewFromRequest(r *http.Request, options *ClientOptions) (*Client, error) {
 	if r == nil {
 		return nil, invalid("r", "must not be nil")
 	}
-	token := strings.TrimSpace(r.Header.Get(oidcHeader))
-	if token == "" {
-		return nil, fmt.Errorf("%w: %s header is missing", ErrUnauthorized, oidcHeader)
-	}
-	return newClient(token, options)
+	return newClient(strings.TrimSpace(r.Header.Get(oidcHeader)), options)
 }
 
 // NewFromToken uses a fixed bearer token for every request.
@@ -148,6 +148,7 @@ func newClient(token string, options *ClientOptions) (*Client, error) {
 			c.deploymentID = envDeployment
 		}
 	}
+	c.explicitlyUnpinned = opts.DeploymentMode == DeploymentUnpinned
 	c.routing, c.routingSource = opts.Routing, "explicit"
 	if c.routing == RoutingDefault && c.deploymentID != "" {
 		c.routing, c.routingSource = RoutingFollow, "default"
@@ -162,14 +163,14 @@ func newClient(token string, options *ClientOptions) (*Client, error) {
 	// Redirects could pass local credentials and lease handles to a different endpoint.
 	httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	c.httpClient = &httpClient
-	_, err := c.endpoint(region)
+	_, _, err := c.endpoint(region)
 	if err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-func (c *Client) endpoint(region string) (string, error) {
+func (c *Client) endpoint(region string) (base string, local bool, err error) {
 	var raw, field string
 	switch {
 	case c.resolveBaseURL != nil:
@@ -183,9 +184,9 @@ func (c *Client) endpoint(region string) (string, error) {
 	}
 	parsed, err := url.Parse(raw)
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
-		return "", invalid(field, "must be an absolute HTTP(S) URL without credentials, query, or fragment")
+		return "", false, invalid(field, "must be an absolute HTTP(S) URL without credentials, query, or fragment")
 	}
-	return strings.TrimRight(parsed.String(), "/"), nil
+	return strings.TrimRight(parsed.String(), "/"), field == queueURLEnv, nil
 }
 
 func (c *Client) credential(ctx context.Context, local bool) (string, error) {
@@ -234,15 +235,52 @@ func (c *Client) request(ctx context.Context, input queueRequest) (*http.Respons
 	if region == "" {
 		region = c.region
 	}
-	base, err := c.endpoint(region)
+	base, local, err := c.endpoint(region)
 	if err != nil {
 		return nil, err
 	}
-	local := c.localURL != "" && strings.TrimRight(c.localURL, "/") == base
 	token, err := c.credential(ctx, local)
 	if err != nil {
 		return nil, err
 	}
+	routing := RoutingDefault
+	if !local && input.selectQueue {
+		routing = c.routing
+	}
+	resp, err := c.requestFrom(ctx, input, base, token, local, routing)
+	if !input.byID || routing == RoutingDefault || err == nil {
+		return resp, err
+	}
+	var api *APIError
+	if !errors.As(err, &api) {
+		return nil, err
+	}
+	routingRejected := strings.HasPrefix(api.Code, "routing_")
+	if !routingRejected && api.StatusCode != http.StatusNotFound {
+		return nil, err
+	}
+	other := RoutingPin
+	if routing == RoutingPin {
+		if c.explicitlyUnpinned {
+			return nil, err
+		}
+		other = RoutingFollow
+	}
+	resp, fallbackErr := c.requestFrom(ctx, input, base, token, local, other)
+	if fallbackErr == nil || routingRejected {
+		return resp, fallbackErr
+	}
+	// Preserve the original 404 unless the fallback found the message but
+	// could not lease it.
+	var fallbackAPI *APIError
+	if errors.As(fallbackErr, &fallbackAPI) && !strings.HasPrefix(fallbackAPI.Code, "routing_") &&
+		(fallbackAPI.StatusCode == http.StatusConflict || fallbackAPI.StatusCode == http.StatusGone) {
+		return nil, fallbackErr
+	}
+	return nil, err
+}
+
+func (c *Client) requestFrom(ctx context.Context, input queueRequest, base, token string, local bool, routing Routing) (*http.Response, error) {
 	var target strings.Builder
 	target.WriteString(base + "/api/v3/topic")
 	for _, segment := range input.path {
@@ -256,14 +294,15 @@ func (c *Client) request(ctx context.Context, input queueRequest) (*http.Respons
 	}
 	copyCustomHeaders(req.Header, c.headers)
 	maps.Copy(req.Header, input.headers)
+	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Vqs-Client-Ts", time.Now().UTC().Format(time.RFC3339Nano))
 	if !local {
 		if c.deploymentID != "" {
 			req.Header.Set("Vqs-Deployment-Id", c.deploymentID)
 		}
-		if input.selectQueue && c.routing != RoutingDefault {
-			req.Header.Set("Vqs-Routing", string(c.routing))
+		if routing != RoutingDefault {
+			req.Header.Set("Vqs-Routing", string(routing))
 			req.Header.Set("Vqs-Routing-Source", c.routingSource)
 		}
 	}
